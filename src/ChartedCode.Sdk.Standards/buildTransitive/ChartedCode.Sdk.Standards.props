@@ -1,0 +1,4 @@
+<Project>
+	<!-- Lets a wrapper package that references this package with PrivateAssets="none" pass these standards on to its consumers. -->
+	<Import Project="..\build\ChartedCode.Sdk.Standards.props" />
+</Project>
