@@ -1,56 +1,120 @@
-<Project InitialTargets="StandardsGitVersioning" TreatAsLocalProperty="GitFullPath;GitCommitHash;GitCommitHashShort;GitTagHere;GitTagVersion;MSBuildLastExitCode;OutdatedPackagesRaw;OutdatedPackages;_OutdatedPackages;_Errors;StartTicks;ElapsedTicks;Elapsed;_ExecCommand">
+<Project InitialTargets="StandardsGitVersioning" TreatAsLocalProperty="CIEnv;GitCommitHash;GitCommitHashShort;GitTagHere;GitTagVersion;MSBuildLastExitCode;_StandardsRootDir;_StandardsGitFailed;_StandardsReleaseCommit;OutdatedPackagesRaw;OutdatedPackages;_OutdatedPackages;_Errors;StartTicks;ElapsedTicks;Elapsed;_ExecCommand;_ListPackageNoRestore;OutdatedPackageCheckOptions">
 
-  <!-- Enable Package Lock generation by default for applications -->
-  <!-- Information: https://docs.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files#enabling-lock-file -->
+  <!-- CI detection. CIEnv only has a value when CI has a positive value. Some CI systems set CI to their own name instead of 'true'. -->
   <PropertyGroup>
-    <RestorePackagesWithLockFile Condition="'$(CheckPackageVersions.ToLowerInvariant())' != 'false' And '$(OutputType)' != 'Library'">true</RestorePackagesWithLockFile>
-    <!-- Only enforce the package lock by default on CI environments -->
-    <RestoreLockedMode Condition="'$(RestoreLockedMode.ToLowerInvariant())' != 'false' And '$(CI)' != ''">true</RestoreLockedMode>
-    <!-- Automatically look up the latest version available for fuzzy matched package versions -->
-    <RestoreForceEvaluate Condition="'$(RestoreForceEvaluate.ToLowerInvariant())' != 'false'">true</RestoreForceEvaluate>
+    <CIEnv>$(CI.ToLowerInvariant())</CIEnv>
+    <CIEnv Condition="'$(CIEnv)' == 'false' Or '$(CIEnv)' == '0' Or '$(CIEnv)' == 'n' Or '$(CIEnv)' == 'no'"></CIEnv>
   </PropertyGroup>
 
+  <!-- These warnings do not come from a code change: a newer package was published, or this package was upgraded. Keep them warnings under -warnaserror, so a commit that built yesterday still builds today. -->
+  <!-- An explicit opt-in still makes them errors, for example -warnaserror:OUTDATED or MSBuildWarningsAsErrors. -->
+  <PropertyGroup>
+    <MSBuildWarningsNotAsErrors>$(MSBuildWarningsNotAsErrors);NO_LOCK_FILE;OUTDATED</MSBuildWarningsNotAsErrors>
+  </PropertyGroup>
+
+  <!-- Packaging defaults. These must be set in props, before the SDK applies its own defaults. A project file can still override each one. -->
+  <PropertyGroup Condition="'$(UseStandardsPackaging.ToLowerInvariant())' != 'false'">
+    <!-- An embedded PDB works with every NuGet feed, including feeds that do not accept symbol packages (.snupkg) such as GitHub Packages. -->
+    <_StandardsDebugTypeDefault Condition="'$(DebugType)' == '' And '$(DebugSymbols)' != 'false'">true</_StandardsDebugTypeDefault>
+    <DebugType Condition="'$(_StandardsDebugTypeDefault)' == 'true'">embedded</DebugType>
+    <PublishRepositoryUrl Condition="'$(PublishRepositoryUrl)' == ''">true</PublishRepositoryUrl>
+    <ContinuousIntegrationBuild Condition="'$(ContinuousIntegrationBuild)' == '' And '$(CIEnv)' != ''">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <!-- An embedded PDB leaves no .pdb file for a symbol package, so pack would fail with the unclear error NU5017. Explain the fix instead. -->
+  <Target Name="StandardsSymbolPackageCheck" BeforeTargets="GenerateNuspec" Condition="'$(_StandardsDebugTypeDefault)' == 'true' And '$(DebugType)' == 'embedded' And '$(IncludeSymbols)' == 'true' And '$(SymbolPackageFormat)' == 'snupkg'">
+    <Error Code="EMBEDDED_PDB_SNUPKG" Text="ChartedCode.Sdk.Standards: The PDB is embedded in the assembly by default, so a symbol package (.snupkg) would be empty. To publish a .snupkg, set DebugType to 'portable' in the project file. Otherwise remove IncludeSymbols." />
+  </Target>
+
+  <!-- Package Lock and NuGet Audit -->
+  <!-- Restore reads these settings before it imports package props, so they must be in a Directory.Build.props file. -->
+  <!-- When the project has no Directory.Build.props, copy the template into the git root (or the project directory when not using git). -->
+  <!-- Runs once per project: in the outer build of a multi-target project, otherwise before build. -->
+  <Target Name="StandardsBuildProps" BeforeTargets="BeforeBuild;DispatchToInnerBuilds" Condition="'$(UseStandardsBuildProps.ToLowerInvariant())' != 'false' And '$(DesignTimeBuild)' != 'true' And ('$(TargetFrameworks)' == '' Or '$(IsCrossTargetingBuild)' == 'true') And '$(ImportDirectoryBuildProps)' != 'false' And '$(DirectoryBuildPropsPath)' == ''">
+    <Exec Command="git rev-parse --show-toplevel 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_StandardsRootDir" />
+      <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
+    </Exec>
+    <PropertyGroup>
+      <_StandardsRootDir Condition="'$(MSBuildLastExitCode)' != '0'">$(MSBuildProjectDirectory)</_StandardsRootDir>
+    </PropertyGroup>
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\props\Directory.Build.props" DestinationFolder="$(_StandardsRootDir)" Condition="!Exists('$(_StandardsRootDir)/Directory.Build.props')" ContinueOnError="true">
+      <Output TaskParameter="CopiedFiles" ItemName="_StandardsCopiedBuildProps" />
+    </Copy>
+    <Message Importance="High" Text="ChartedCode.Sdk.Standards: Created @(_StandardsCopiedBuildProps) to enable package lock files and NuGet audit. Commit this file. Set UseStandardsBuildProps to 'false' to disable." Condition="'@(_StandardsCopiedBuildProps)' != ''" />
+  </Target>
+
+  <!-- When a Directory.Build.props already exists, do not change it. Warn when it does not enable lock files. -->
+  <Target Name="StandardsBuildPropsCheck" BeforeTargets="BeforeBuild;DispatchToInnerBuilds" Condition="'$(UseStandardsBuildProps.ToLowerInvariant())' != 'false' And '$(DesignTimeBuild)' != 'true' And ('$(TargetFrameworks)' == '' Or '$(IsCrossTargetingBuild)' == 'true') And '$(DirectoryBuildPropsPath)' != '' And '$(RestorePackagesWithLockFile)' != 'true'">
+    <Warning File="$(DirectoryBuildPropsPath)" Code="NO_LOCK_FILE" Text="ChartedCode.Sdk.Standards: Package lock files are not enabled. Copy the settings from $([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)..\props\Directory.Build.props')) into $(DirectoryBuildPropsPath), or set UseStandardsBuildProps to 'false'." />
+  </Target>
+
   <!-- Git Tag Versioning -->
+  <PropertyGroup>
+    <StandardsGitTimeout Condition="'$(StandardsGitTimeout)' == ''">10000</StandardsGitTimeout>
+  </PropertyGroup>
+
+  <!-- Each git command times out after StandardsGitTimeout milliseconds. -->
+  <!-- With IgnoreExitCode, a git error such as 'no tags' does not fail the Exec task. A timeout does, and MSBuildLastTaskResult is then false. -->
   <Target Name="StandardsGitVersioning" Condition="'$(UseStandardsGitVersioning.ToLowerInvariant())' != 'false'">
-    <Exec Command="git rev-parse --verify HEAD 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true">
-      <Output TaskParameter="ConsoleOutput" PropertyName="GitCommitHash" />
+    <PropertyGroup>
+      <_StandardsGitFailed>false</_StandardsGitFailed>
+    </PropertyGroup>
+    <!-- One call returns the full hash and then the short hash. -->
+    <Exec Command="git rev-parse HEAD --short HEAD 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)">
+      <Output TaskParameter="ConsoleOutput" ItemName="_StandardsGitHashLines" />
       <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
     </Exec>
     <PropertyGroup>
-      <GitCommitHash Condition="'$(MSBuildLastExitCode)' != '0'"></GitCommitHash>
+      <_StandardsGitFailed Condition="'$(MSBuildLastTaskResult)' == 'false'">true</_StandardsGitFailed>
     </PropertyGroup>
-    <Exec Command="git rev-parse --short HEAD 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true">
-      <Output TaskParameter="ConsoleOutput" PropertyName="GitCommitHashShort" />
-      <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
-    </Exec>
+    <!-- The output can also contain git warnings, so keep only the lines that look like a hash. -->
+    <!-- Use position, not length: the first line is the full hash and the second is the short hash. With core.abbrev=40 both are 40 characters. -->
+    <ItemGroup Condition="'$(MSBuildLastExitCode)' == '0'">
+      <_StandardsGitHashes Include="@(_StandardsGitHashLines)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(_StandardsGitHashLines.Identity)', '^[0-9a-f]{4,64}$'))" />
+    </ItemGroup>
     <PropertyGroup>
-      <GitCommitHashShort Condition="'$(MSBuildLastExitCode)' != '0'"></GitCommitHashShort>
+      <_StandardsGitHashText>@(_StandardsGitHashes)</_StandardsGitHashText>
+      <GitCommitHash></GitCommitHash>
+      <GitCommitHashShort></GitCommitHashShort>
+      <GitCommitHash Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_StandardsGitHashText)', '^([0-9a-f]{40}|[0-9a-f]{64});[0-9a-f]{4,64}$'))">$(_StandardsGitHashText.Split(';')[0])</GitCommitHash>
+      <GitCommitHashShort Condition="'$(GitCommitHash)' != ''">$(_StandardsGitHashText.Split(';')[1])</GitCommitHashShort>
     </PropertyGroup>
-    <Exec Command="git tag --points-at HEAD 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true">
+    <Exec Command="git tag --points-at HEAD 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != ''">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitTagHere" />
       <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
     </Exec>
     <PropertyGroup>
-      <GitTagHere Condition="'$(MSBuildLastExitCode)' != '0'"></GitTagHere>
+      <_StandardsGitFailed Condition="'$(GitCommitHash)' != '' And '$(MSBuildLastTaskResult)' == 'false'">true</_StandardsGitFailed>
+      <GitTagHere Condition="'$(GitCommitHash)' == '' Or '$(MSBuildLastExitCode)' != '0'"></GitTagHere>
     </PropertyGroup>
-    <Exec Command="git describe --tags --match '$(StandardsGitTagPrefix)*' --abbrev=0 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Condition="'$(StandardsGitTagPrefix)' != ''">
+    <!-- Double quotes work in both sh and cmd.exe. cmd.exe would pass single quotes to git as part of the pattern. -->
+    <Exec Command="git describe --tags --match &quot;$(StandardsGitTagPrefix)*&quot; --abbrev=0 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(StandardsGitTagPrefix)' != ''">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitTagVersion" />
       <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
     </Exec>
     <PropertyGroup>
-      <GitTagVersion Condition="'$(MSBuildLastExitCode)' != '0'"></GitTagVersion>
+      <_StandardsGitFailed Condition="'$(GitCommitHash)' != '' And '$(StandardsGitTagPrefix)' != '' And '$(MSBuildLastTaskResult)' == 'false'">true</_StandardsGitFailed>
+      <GitTagVersion Condition="'$(StandardsGitTagPrefix)' == '' Or '$(MSBuildLastExitCode)' != '0'"></GitTagVersion>
     </PropertyGroup>
-    <Exec Command="git describe --abbrev=0 --tags 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Condition="'$(GitTagVersion)' == ''">
+    <Exec Command="git describe --abbrev=0 --tags 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(GitTagVersion)' == ''">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitTagVersion" />
       <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
     </Exec>
     <PropertyGroup>
-      <GitTagVersion Condition="'$(MSBuildLastExitCode)' != '0'"></GitTagVersion>
+      <_StandardsGitFailed Condition="'$(GitCommitHash)' != '' And '$(MSBuildLastTaskResult)' == 'false'">true</_StandardsGitFailed>
+      <GitTagVersion Condition="'$(GitCommitHash)' == '' Or '$(MSBuildLastExitCode)' != '0'"></GitTagVersion>
     </PropertyGroup>
+    <!-- A release commit has the chosen version tag on HEAD. Another tag on HEAD, such as another component's prefix or 'deployed-prod', does not make it a release. -->
+    <PropertyGroup>
+      <_StandardsReleaseCommit>false</_StandardsReleaseCommit>
+      <_StandardsReleaseCommit Condition="'$(GitTagVersion)' != '' And $([System.String]::Copy(';$(GitTagHere);').Contains(';$(GitTagVersion);'))">true</_StandardsReleaseCommit>
+    </PropertyGroup>
+    <!-- Messages instead of warnings, so builds that use -warnaserror do not fail. -->
     <Message Importance="High" Text="ChartedCode.Sdk.Standards: Project not using git. Specify UseStandardsGitVersioning = 'false' to disable." Condition="'$(GitCommitHash)' == ''" />
-    <Warning File="$(MSBuildThisFile)" Code="VERSION_IGNORED" Text="Ignoring any defined version properties since git versioning enabled. $(Version)" Condition="'$(Version)' != '1.0.0' Or '$(VersionPrefix)' != '1.0.0' Or '$(VersionSuffix)' != ''" />
-    <Warning File="$(MSBuildThisFile)" Code="NO_GIT_TAGS" Text="No tags exist on the repository. Defaulting to 0.0.0" Condition="'$(GitTagVersion)' == ''" />
-    <Message Importance="High" Text="ChartedCode.Sdk.Standards: No tag on this commit. Appending the short commit hash to the version. $(GitCommitHashShort)" Condition="'$(GitTagHere)' == ''" />
+    <Message Importance="High" Code="VERSION_IGNORED" Text="ChartedCode.Sdk.Standards: Ignoring any defined version properties since git versioning is enabled. $(Version)" Condition="'$(Version)' != '1.0.0' Or '$(VersionPrefix)' != '1.0.0' Or '$(VersionSuffix)' != ''" />
+    <Message Importance="High" Code="NO_GIT_TAGS" Text="ChartedCode.Sdk.Standards: No tags exist on the repository. Defaulting to 0.0.0" Condition="'$(GitTagVersion)' == ''" />
+    <Message Importance="High" Text="ChartedCode.Sdk.Standards: The version tag is not on this commit. Appending the short commit hash to the version. $(GitCommitHashShort)" Condition="'$(GitCommitHash)' != '' And '$(_StandardsReleaseCommit)' != 'true'" />
     <PropertyGroup>
       <GitTagVersion Condition="'$(GitTagVersion)' == ''">0.0.0</GitTagVersion>
       <!-- Support custom tag prefixes for monorepos. If prefix not found in tag, fallback to default tag handling. -->
@@ -61,13 +125,12 @@
       <!-- Prefix the suffix with x since some semver 1.0 implementations only allow suffixes starting with alpha characters. -->
       <VersionPrefix>$(GitTagVersion)</VersionPrefix>
       <VersionSuffix></VersionSuffix>
-      <VersionSuffix Condition="'$(GitTagHere)' == '' And '$(GitCommitHashShort)' != ''">x$(GitCommitHashShort)</VersionSuffix>
+      <VersionSuffix Condition="'$(_StandardsReleaseCommit)' != 'true' And '$(GitCommitHashShort)' != ''">x$(GitCommitHashShort)</VersionSuffix>
       <Version>$(VersionPrefix)</Version>
       <Version Condition="'$(VersionSuffix)' != ''">$(VersionPrefix)-$(VersionSuffix)</Version>
       <PackageVersion>$(Version)</PackageVersion>
-      <Description Condition="'$(GitCommitHash)' != ''">$(Description) ($(GitCommitHash))</Description>
-      <Description>$(Description.Trim())</Description>
     </PropertyGroup>
+    <Message Importance="High" Text="ChartedCode.Sdk.Standards: A git command failed or timed out, so the version $(Version) may be wrong. Increase StandardsGitTimeout (now $(StandardsGitTimeout) ms) if git is slow." Condition="'$(_StandardsGitFailed)' == 'true'" />
   </Target>
 
   <!-- Outdated Packages Check -->
@@ -77,41 +140,106 @@
     <CheckPackageVersions Condition="$(MSBuildExtensionsPath.Contains('omnisharp'))">false</CheckPackageVersions>
     <CheckForDefault Condition="'$(CheckForDefault)' == ''">minor</CheckForDefault>
     <CheckPackageTimeout Condition="'$(CheckPackageTimeout)' == ''">30000</CheckPackageTimeout>
+    <!-- Reuse the last result for up to this many hours, while the restore output and the check levels stay the same. 0 turns off the cache. -->
+    <CheckPackageCacheHours Condition="'$(CheckPackageCacheHours)' == ''">24</CheckPackageCacheHours>
+    <_OutdatedPackageCache>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'chartedcode-outdated-packages.txt'))</_OutdatedPackageCache>
   </PropertyGroup>
 
   <!-- Ideally this would only run as a part of restore, requires https://github.com/NuGet/Home/issues/7617 -->
-  <Target Name="OutdatedPackageCheck" BeforeTargets="CoreCompile" Condition="'$(CheckPackageVersions)' != 'false'">
+  <!-- Runs once per project: in the outer build of a multi-target project, otherwise before compile. 'dotnet list package' reports every target framework in one run. -->
+  <!-- Skip editor design-time builds (Visual Studio, C# Dev Kit) to keep them fast. -->
+  <Target Name="OutdatedPackageCheck" BeforeTargets="CoreCompile;DispatchToInnerBuilds" Condition="'$(CheckPackageVersions)' != 'false' And '$(DesignTimeBuild)' != 'true' And ('$(TargetFrameworks)' == '' Or '$(IsCrossTargetingBuild)' == 'true')">
     <PropertyGroup>
       <StartTicks>$([System.DateTime]::UtcNow.Ticks)</StartTicks>
     </PropertyGroup>
     <Message Text="Checking for outdated packages for $(MSBuildProjectFullPath)." />
-    <!-- Get lists of the packages based on scope -->
+    <!-- The outer build of a multi-target project cannot see references that depend on TargetFramework, so ask each target framework for its references. -->
+    <!-- The call uses the same global property as the inner builds, so MSBuild reuses their evaluations. -->
+    <ItemGroup Condition="'$(IsCrossTargetingBuild)' == 'true'">
+      <_OutdatedPackageTargetFramework Include="$(TargetFrameworks)" />
+    </ItemGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageReferences" Properties="TargetFramework=%(_OutdatedPackageTargetFramework.Identity)" Condition="'$(IsCrossTargetingBuild)' == 'true'">
+      <Output TaskParameter="TargetOutputs" ItemName="_OutdatedPackageReference" />
+    </MSBuild>
+    <ItemGroup Condition="'$(IsCrossTargetingBuild)' != 'true'">
+      <_OutdatedPackageReference Include="@(PackageReference)" />
+    </ItemGroup>
+    <!-- Sort the packages by check level. A CheckFor attribute on the PackageReference overrides CheckForDefault. Any value other than latest, minor, or patch skips the check. -->
+    <!-- A package that more than one target framework references keeps the CheckFor of the first one. -->
+    <RemoveDuplicates Inputs="@(_OutdatedPackageReference)">
+      <Output TaskParameter="Filtered" ItemName="_PackageCheckFor" />
+    </RemoveDuplicates>
     <ItemGroup>
-      <CheckForLatest Include="%(PackageReference.Identity)" Condition="'$([System.String]::Copy(&quot;%(PackageReference.CheckFor)&quot;).ToLowerInvariant())' == 'latest'" />
-      <CheckForMinor Include="%(PackageReference.Identity)" Exclude="@(CheckForLatest)" Condition="'$([System.String]::Copy(&quot;%(PackageReference.CheckFor)&quot;).ToLowerInvariant())' == 'minor' Or '$(CheckForDefault.ToLowerInvariant())' == 'minor'" />
-      <!-- Append the packages when the default is latest excluding the ones specifically marked minor -->
-      <CheckForLatest Include="%(PackageReference.Identity)" Exclude="@(CheckForLatest);@(CheckForMinor)" Condition="'$(CheckForDefault.ToLowerInvariant())' == 'latest'" />
-      <NoCheckFor Include="%(PackageReference.Identity)" Exclude="@(CheckForLatest);@(CheckForMinor)" Condition="'@(CheckForLatest)@(CheckForMinor)' != '' Or '$(CheckForDefault.ToLowerInvariant())' == 'none'" />
-      <NoCheckFor Include="%(PackageReference.Identity)" Condition="'$([System.String]::Copy(&quot;%(PackageReference.CheckFor)&quot;).ToLowerInvariant())' == 'none'" />
+      <_PackageCheckFor Condition="'%(_PackageCheckFor.CheckFor)' == ''">
+        <CheckFor>$(CheckForDefault)</CheckFor>
+      </_PackageCheckFor>
+      <CheckForLatest Include="@(_PackageCheckFor)" Condition="'%(_PackageCheckFor.CheckFor)' == 'latest'" />
+      <CheckForMinor Include="@(_PackageCheckFor)" Condition="'%(_PackageCheckFor.CheckFor)' == 'minor'" />
+      <CheckForPatch Include="@(_PackageCheckFor)" Condition="'%(_PackageCheckFor.CheckFor)' == 'patch'" />
+      <NoCheckFor Include="@(_PackageCheckFor)" Exclude="@(CheckForLatest);@(CheckForMinor);@(CheckForPatch)" />
     </ItemGroup>
     <Message Text="Packages marked for latest: @(CheckForLatest)" />
-    <Message Text="Pakcages marked for minor: @(CheckForMinor)" />
-    <Message Text="Packages unmarked: @(NoCheckFor)" />
-    <!-- Latest any version change check -->
+    <Message Text="Packages marked for minor: @(CheckForMinor)" />
+    <Message Text="Packages marked for patch: @(CheckForPatch)" />
+    <Message Text="Packages not checked: @(NoCheckFor)" />
+
+    <!-- Cache. Restore rewrites project.assets.json only when the packages change, so its write time is part of the key. Line format: the key, then one 'package:id|resolved|latest' line per outdated package. -->
     <PropertyGroup>
-      <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForMinor)</ExcludeOutdatedPackages>
+      <_OutdatedPackageAssets>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(MSBuildProjectExtensionsPath)', 'project.assets.json'))</_OutdatedPackageAssets>
+      <_OutdatedPackageCacheKey>key:$([System.IO.File]::GetLastWriteTime('$(_OutdatedPackageAssets)').Ticks)|@(CheckForLatest, ',')|@(CheckForMinor, ',')|@(CheckForPatch, ',')</_OutdatedPackageCacheKey>
+      <_OutdatedPackageCacheAge Condition="Exists('$(_OutdatedPackageCache)')">$([MSBuild]::Subtract($([System.DateTime]::Now.Ticks), $([System.IO.File]::GetLastWriteTime('$(_OutdatedPackageCache)').Ticks)))</_OutdatedPackageCacheAge>
+      <_OutdatedPackageCacheMaxAge>$([MSBuild]::Multiply($(CheckPackageCacheHours), 36000000000))</_OutdatedPackageCacheMaxAge>
+      <_OutdatedPackageCacheHit>false</_OutdatedPackageCacheHit>
+      <_OutdatedPackageCheckFailed>false</_OutdatedPackageCheckFailed>
     </PropertyGroup>
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages)">
-      <Output TaskParameter="TargetOutputs" ItemName="OutdatedPackages" />
-    </MSBuild>
-    <!-- Latest minor and patch version change check -->
+    <ReadLinesFromFile File="$(_OutdatedPackageCache)" Condition="'$(_OutdatedPackageCacheAge)' != '' And $(_OutdatedPackageCacheAge) &lt; $(_OutdatedPackageCacheMaxAge)" ContinueOnError="true">
+      <Output TaskParameter="Lines" ItemName="_OutdatedPackageCacheLines" />
+    </ReadLinesFromFile>
     <PropertyGroup>
-      <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForLatest)</ExcludeOutdatedPackages>
+      <_OutdatedPackageCacheText>@(_OutdatedPackageCacheLines)</_OutdatedPackageCacheText>
+      <_OutdatedPackageCacheHit Condition="'$(_OutdatedPackageCacheText)' == '$(_OutdatedPackageCacheKey)' Or $(_OutdatedPackageCacheText.StartsWith('$(_OutdatedPackageCacheKey);'))">true</_OutdatedPackageCacheHit>
     </PropertyGroup>
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);OutdatedPackageCheckOptions=--highest-minor">
-      <Output TaskParameter="TargetOutputs" ItemName="OutdatedPackages" />
+    <ItemGroup Condition="'$(_OutdatedPackageCacheHit)' == 'true'">
+      <_OutdatedPackageCacheEntry Include="@(_OutdatedPackageCacheLines)" Condition="$([System.String]::Copy('%(_OutdatedPackageCacheLines.Identity)').StartsWith('package:'))" />
+      <OutdatedPackages Include="$([System.String]::Copy('%(_OutdatedPackageCacheEntry.Identity)').Substring(8).Split('|')[0])" Condition="'@(_OutdatedPackageCacheEntry)' != ''">
+        <Resolved>$([System.String]::Copy('%(_OutdatedPackageCacheEntry.Identity)').Substring(8).Split('|')[1])</Resolved>
+        <Latest>$([System.String]::Copy('%(_OutdatedPackageCacheEntry.Identity)').Substring(8).Split('|')[2])</Latest>
+      </OutdatedPackages>
+    </ItemGroup>
+    <Message Text="Using the cached outdated package result. Set CheckPackageCacheHours to 0 to always check." Condition="'$(_OutdatedPackageCacheHit)' == 'true'" />
+
+    <!-- Run 'dotnet list package' once per level that has packages. Each run excludes the packages of the other levels. -->
+    <!-- The inner builds only run 'dotnet list package', so they skip git versioning. -->
+    <PropertyGroup>
+      <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForMinor);@(CheckForPatch)</ExcludeOutdatedPackages>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);UseStandardsGitVersioning=false" Condition="'$(_OutdatedPackageCacheHit)' != 'true' And '@(CheckForLatest)' != ''">
+      <Output TaskParameter="TargetOutputs" ItemName="_OutdatedPackageResults" />
     </MSBuild>
-    <!-- Not running the patch level due to performance impact.  Running the command twice is slow enough already. -->
+    <PropertyGroup>
+      <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForLatest);@(CheckForPatch)</ExcludeOutdatedPackages>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);OutdatedPackageCheckOptions=--highest-minor;UseStandardsGitVersioning=false" Condition="'$(_OutdatedPackageCacheHit)' != 'true' And '@(CheckForMinor)' != ''">
+      <Output TaskParameter="TargetOutputs" ItemName="_OutdatedPackageResults" />
+    </MSBuild>
+    <PropertyGroup>
+      <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForLatest);@(CheckForMinor)</ExcludeOutdatedPackages>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);OutdatedPackageCheckOptions=--highest-patch;UseStandardsGitVersioning=false" Condition="'$(_OutdatedPackageCacheHit)' != 'true' And '@(CheckForPatch)' != ''">
+      <Output TaskParameter="TargetOutputs" ItemName="_OutdatedPackageResults" />
+    </MSBuild>
+    <!-- A multi-target project lists a package once per target framework, so remove duplicates. -->
+    <RemoveDuplicates Inputs="@(_OutdatedPackageResults)" Condition="'$(_OutdatedPackageCacheHit)' != 'true'">
+      <Output TaskParameter="Filtered" ItemName="_UniqueOutdatedPackageResults" />
+    </RemoveDuplicates>
+    <ItemGroup Condition="'$(_OutdatedPackageCacheHit)' != 'true'">
+      <OutdatedPackages Include="@(_UniqueOutdatedPackageResults)" Condition="'%(_UniqueOutdatedPackageResults.Failed)' != 'true'" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(_OutdatedPackageCacheHit)' != 'true'">
+      <_OutdatedPackageCheckFailed Condition="'@(_UniqueOutdatedPackageResults->WithMetadataValue('Failed', 'true'))' != ''">true</_OutdatedPackageCheckFailed>
+    </PropertyGroup>
+    <!-- Do not cache a failed run, for example when the package source was offline. -->
+    <WriteLinesToFile File="$(_OutdatedPackageCache)" Lines="$(_OutdatedPackageCacheKey);@(OutdatedPackages->'package:%(Identity)|%(Resolved)|%(Latest)')" Overwrite="true" ContinueOnError="true" Condition="'$(_OutdatedPackageCacheHit)' != 'true' And '$(_OutdatedPackageCheckFailed)' != 'true' And '$(CheckPackageCacheHours)' != '0'" />
     <!-- Stopwatch -->
     <PropertyGroup>
       <ElapsedTicks>$([MSBuild]::Subtract($([System.DateTime]::UtcNow.Ticks), $(StartTicks)))</ElapsedTicks>
@@ -120,29 +248,44 @@
     <Message Importance="High" Text="Packages checked in $(Elapsed) s for $(MSBuildProjectFullPath)."/>
   </Target>
 
-  <Target Name="OutdatedPackageCommand" Outputs="@(OutdatedPackages)">
+  <Target Name="OutdatedPackageCheckClean" AfterTargets="Clean" Condition="Exists('$(_OutdatedPackageCache)')">
+    <Delete Files="$(_OutdatedPackageCache)" ContinueOnError="true" />
+  </Target>
+
+  <!-- Returns this target framework's package references to the outer build of a multi-target project. -->
+  <Target Name="OutdatedPackageReferences" Returns="@(PackageReference)" />
+
+  <!-- Returns the outdated packages, plus one item with Failed=true when 'dotnet list package' failed. -->
+  <Target Name="OutdatedPackageCommand" Returns="@(OutdatedPackages);@(_OutdatedPackageCommandFailure)">
     <Message Text="Parameters: 1:$(ExcludeOutdatedPackages), 2:$(OutdatedPackageCheckOptions)" />
     <PropertyGroup>
       <!-- Fix for omnisharp setting the MSBuildExtensionsPath to a bad value -->
       <_ExecCommand Condition="'$(OS)' == 'Windows_NT'">set "MSBuildExtensionsPath=$(MSBuildExtensionsPath)" &amp;</_ExecCommand>
       <_ExecCommand Condition="'$(OS)' != 'Windows_NT'">export 'MSBuildExtensionsPath=$(MSBuildExtensionsPath)';</_ExecCommand>
+      <!-- Starting with the .NET 10 SDK, 'dotnet list package' restores by default. The build already restored, so skip it. -->
+      <_ListPackageNoRestore Condition="'$(NETCoreSdkVersion)' != ''">$([MSBuild]::VersionGreaterThanOrEquals('$(NETCoreSdkVersion)', '10.0'))</_ListPackageNoRestore>
+      <OutdatedPackageCheckOptions Condition="'$(_ListPackageNoRestore)' == 'true'">--no-restore $(OutdatedPackageCheckOptions)</OutdatedPackageCheckOptions>
       <_ExecCommand>$(_ExecCommand) dotnet list package --outdated $(OutdatedPackageCheckOptions) 2&gt;&amp;1</_ExecCommand>
     </PropertyGroup>
     <Message Text="$(_ExecCommand)" />
-    <Exec Command="$(_ExecCommand)" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" WorkingDirectory="$(MSBuildProjectDirectory)" Timeout="$(CheckPackageTimeout)">
+    <!-- English output, so the text that the parsing below matches does not change with the user's language. -->
+    <Exec Command="$(_ExecCommand)" EnvironmentVariables="DOTNET_CLI_UI_LANGUAGE=en" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" WorkingDirectory="$(MSBuildProjectDirectory)" Timeout="$(CheckPackageTimeout)">
       <Output TaskParameter="ConsoleOutput" ItemName="OutdatedPackagesRaw" />
       <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
     </Exec>
     <Message Text="@(OutdatedPackagesRaw)" />
     <ItemGroup>
       <!-- Format Expectation: Package lines begin with '>' and contain 4 columns: name, requested, resolved, latest; none of which have whitespace in the values. -->
-      <_OutdatedPackages Include="%(OutdatedPackagesRaw.Identity)" Condition="'@(OutdatedPackagesRaw)' != '' And '$([System.String]::Copy(&quot;%(Identity)&quot;).Substring(0, 1))' == '>'" />
+      <!-- Trim since newer MSBuild versions keep the leading whitespace of the console output lines. -->
+      <!-- Skip packages whose newest version is 'Not found at the sources', for example packages from a source that is not configured. -->
+      <_OutdatedPackages Include="%(OutdatedPackagesRaw.Identity)" Condition="'@(OutdatedPackagesRaw)' != '' And '$([System.String]::Copy(&quot;%(Identity)&quot;).Trim().StartsWith(&quot;&gt;&quot;))' == 'true' And !$([System.String]::Copy(&quot;%(Identity)&quot;).Contains(&quot;Not found at the sources&quot;))" />
       <OutdatedPackages Include='$([System.String]::Copy("%(_OutdatedPackages.Identity)").Split(" ", StringSplitOptions.RemoveEmptyEntries)[1])' Exclude="$(ExcludeOutdatedPackages)" Condition="'@(_OutdatedPackages)' != ''">
         <Requested>$([System.String]::Copy("%(_OutdatedPackages.Identity)").Split(" ", StringSplitOptions.RemoveEmptyEntries)[2])</Requested>
         <Resolved>$([System.String]::Copy("%(_OutdatedPackages.Identity)").Split(" ", StringSplitOptions.RemoveEmptyEntries)[3])</Resolved>
         <Latest>$([System.String]::Copy("%(_OutdatedPackages.Identity)").Split(" ", StringSplitOptions.RemoveEmptyEntries)[4])</Latest>
       </OutdatedPackages>
-      <_Errors Include="%(OutdatedPackagesRaw.Identity)" Condition="'@(OutdatedPackagesRaw)' != '' And '$([System.String]::Copy(&quot;%(Identity)&quot;).Substring(0, 6).ToLowerInvariant())' == 'error:'" />
+      <_Errors Include="%(OutdatedPackagesRaw.Identity)" Condition="'@(OutdatedPackagesRaw)' != '' And '$([System.String]::Copy(&quot;%(Identity)&quot;).Trim().ToLowerInvariant().StartsWith(&quot;error:&quot;))' == 'true'" />
+      <_OutdatedPackageCommandFailure Include="dotnet list package" Failed="true" Condition="'$(MSBuildLastExitCode)' != '0'" />
     </ItemGroup>
     <Warning File="$(MSBuildThisFile)" Text="dotnet list command failed for $(MSBuildProjectFullPath)." Condition="'$(MSBuildLastExitCode)' != '0'" />
     <Warning File="$(MSBuildThisFile)" Text="%(_Errors.Identity)" Condition="'@(_Errors)' != '' And '$(MSBuildLastExitCode)' != '0'" />
@@ -154,9 +297,9 @@
     <Error Code="OUTDATED" File="$(MSBuildProjectFullPath)" Text="Using package %(OutdatedPackages.Identity) %(OutdatedPackages.Resolved), Latest %(OutdatedPackages.Latest)" Condition="'$(CheckPackageVersions.ToLowerInvariant())' == 'error'" ContinueOnError="ErrorAndContinue" />
   </Target>
 
-  <!-- Rules -->
-  <PropertyGroup>
-    <CodeAnalysisRuleSet>$(MSBuildThisFileDirectory)..\rulesets\chartedcode.ruleset</CodeAnalysisRuleSet>
-  </PropertyGroup>
+  <!-- Rules. A consumer .editorconfig or .globalconfig overrides these settings. -->
+  <ItemGroup>
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)ChartedCode.Sdk.Standards.globalconfig" />
+  </ItemGroup>
 
 </Project>

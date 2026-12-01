@@ -14,13 +14,13 @@ jobs:
       packages: write
       contents: read
     steps:
-      - uses: actions/checkout@v3
-      - name: Setup .NET Core
-        uses: actions/setup-dotnet@v2
+      - uses: actions/checkout@v7
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '6.0.x'
+          global-json-file: global.json
       - name: Restore Dependencies
-        run: dotnet restore --force --no-cache
+        run: dotnet restore --force --no-http-cache
       - name: Dependency Graph
         run: dotnet list package --include-transitive || true
       - name: Vulnerability Check

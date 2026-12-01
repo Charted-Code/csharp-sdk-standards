@@ -9,37 +9,41 @@
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <NoWarn>$(NoWarn),1573,1591,1712,2008</NoWarn>
+    <NoWarn>$(NoWarn),1573,1591,1712,2008,NU5128</NoWarn>
     <Authors>David Ruhmann</Authors>
     <Company>Charted Code</Company>
     <PackageIcon>csharp-cookie-cutter.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageDescription>Charted Code C# Standards ruleset (using Roslynator analyzers) and a git versioning helper.</PackageDescription>
+    <PackageDescription>Charted Code C# Standards: Roslynator analyzers and rules, git tag versioning, package lock files, and an outdated package check.</PackageDescription>
     <PackageTags>analyzers;git tag;versioning</PackageTags>
     <RepositoryType>git</RepositoryType>
     <RepositoryUrl>https://github.com/Charted-Code/csharp-sdk-standards</RepositoryUrl>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Roslynator.Analyzers" Version="4.*" GeneratePathProperty="true">
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    <!-- PrivateAssets none passes the analyzers on to projects that use this package. -->
+    <PackageReference Include="Roslynator.Analyzers" Version="5.0.1">
+      <PrivateAssets>none</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" Version="4.*" GeneratePathProperty="true">
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" Version="5.0.1">
+      <PrivateAssets>none</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Roslynator.Formatting.Analyzers" Version="4.*" GeneratePathProperty="true">
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    <PackageReference Include="Roslynator.Formatting.Analyzers" Version="5.0.1">
+      <PrivateAssets>none</PrivateAssets>
     </PackageReference>
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="build\ChartedCode.Sdk.Standards.props" PackagePath="build" />
-    <Content Include="buildMultiTargeting\ChartedCode.Sdk.Standards.props" PackagePath="buildMultiTargeting" />
-    <Content Include="rulesets\*.*" PackagePath="rulesets" />
+    <Content Include="build\*.*" PackagePath="build" />
+    <Content Include="buildMultiTargeting\*.*" PackagePath="buildMultiTargeting" />
+    <Content Include="buildTransitive\*.*" PackagePath="buildTransitive" />
+    <Content Include="props\*.*" PackagePath="props" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="..\..\assets\csharp-cookie-cutter.png" Pack="true" PackagePath="\"/>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\"/>
   </ItemGroup>
 
   <Import Project=".\build\ChartedCode.Sdk.Standards.props" />

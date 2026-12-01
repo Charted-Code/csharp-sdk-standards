@@ -1,0 +1,23 @@
+<Project TreatAsLocalProperty="CIEnv">
+
+	<!-- Created by ChartedCode.Sdk.Standards. Commit this file. You can edit it. The package does not overwrite an existing Directory.Build.props. -->
+	<!-- Restore reads these settings before it imports package props, so they must be in this file. -->
+
+	<!-- CI detection. CIEnv only has a value when CI has a positive value. Some CI systems set CI to their own name instead of 'true'. -->
+	<PropertyGroup>
+		<CIEnv>$(CI.ToLowerInvariant())</CIEnv>
+		<CIEnv Condition="'$(CIEnv)' == 'false' Or '$(CIEnv)' == '0' Or '$(CIEnv)' == 'n' Or '$(CIEnv)' == 'no'"></CIEnv>
+	</PropertyGroup>
+
+	<!-- Package lock files and NuGet audit -->
+	<!-- https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files#locking-dependencies -->
+	<PropertyGroup>
+		<NuGetAudit>true</NuGetAudit>
+		<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+		<!-- Only enforce the package lock in CI environments. -->
+		<RestoreLockedMode Condition="'$(CIEnv)' != ''">true</RestoreLockedMode>
+		<!-- When not in CI, look up the latest available version for floating package versions and update the lock file. -->
+		<RestoreForceEvaluate Condition="'$(CIEnv)' == '' And '$(Offline)' != 'true'">true</RestoreForceEvaluate>
+	</PropertyGroup>
+
+</Project>

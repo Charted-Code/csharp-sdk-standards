@@ -1,0 +1,4 @@
+<Project>
+	<!-- Builds this repository with the same lock file and audit settings that the package gives consumers. -->
+	<Import Project="src\ChartedCode.Sdk.Standards\props\Directory.Build.props" />
+</Project>

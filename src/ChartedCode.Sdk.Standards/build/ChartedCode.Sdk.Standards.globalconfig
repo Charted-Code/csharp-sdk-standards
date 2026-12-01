@@ -1,0 +1,11 @@
+# Top-level entry required to mark this as a global AnalyzerConfig file
+is_global = true
+# A consumer .globalconfig has level 100 by default, so its settings win over these.
+global_level = -1
+
+# No section headers in a global AnalyzerConfig file.
+# https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/configuration-files#global-analyzerconfig
+# Rules: https://josefpihrt.github.io/docs/roslynator/analyzers
+
+# Add the 'Async' suffix to asynchronous method names.
+dotnet_diagnostic.RCS1046.severity = warning
