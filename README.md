@@ -110,7 +110,9 @@ Sets these defaults so packages include debug and source information on every Nu
 
 - `DebugType` is `embedded`. The PDB is inside the assembly, so a separate `.pdb` file or symbol package is not needed. GitHub Packages does not accept symbol packages (`.snupkg`).
 - `PublishRepositoryUrl` is `true`.
-- `ContinuousIntegrationBuild` is `true` in a CI environment.
+- `EmbedUntrackedSources` is `true`.
+- `Deterministic` is `true`.
+- `ContinuousIntegrationBuild` and `DeterministicSourcePaths` are `true` in a CI environment.
 
 These defaults are set before the SDK defaults, so they apply to all projects. Set any of these properties in your project file to override it. To disable all of them, set `UseStandardsPackaging` to `false` in a `Directory.Build.props` file. The package reads this property before the project file loads.
 
