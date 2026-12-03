@@ -372,7 +372,7 @@
 
   <!-- Rules. A consumer .editorconfig or .globalconfig overrides these settings. -->
   <ItemGroup Label="StandardsRules">
-    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)ChartedCode.Sdk.Standards.globalconfig" />
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)$(MSBuildThisFileName).globalconfig" />
   </ItemGroup>
 
 </Project>
