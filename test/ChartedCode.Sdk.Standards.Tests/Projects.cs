@@ -11,6 +11,9 @@ internal static class Projects
 
 	public const string EmptyClass = "namespace Fixture { public class Library { } }\n";
 
+	/// <summary>Has an XML comment, so the documentation file default does not report CS1591.</summary>
+	public const string DocumentedClass = "namespace Fixture { /// <summary>Library.</summary>\npublic class Library { } }\n";
+
 	/// <summary>Reports RCS1046, because the asynchronous method name does not end with 'Async'.</summary>
 	public const string AsyncMethodWithoutSuffix = "namespace Fixture { public class Library { public async System.Threading.Tasks.Task Run() { await System.Threading.Tasks.Task.Delay(1); } } }\n";
 

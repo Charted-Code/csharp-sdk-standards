@@ -111,14 +111,13 @@ Sets these defaults so packages include debug and source information on every Nu
 - `DebugType` is `embedded`. The PDB is inside the assembly, so a separate `.pdb` file or symbol package is not needed. GitHub Packages does not accept symbol packages (`.snupkg`).
 - `PublishRepositoryUrl` is `true`.
 - `EmbedUntrackedSources` is `true`.
+- `GenerateDocumentationFile` is `true`. The build makes the XML documentation file for IntelliSense, and pack includes it. This also turns on warning `CS1591` for public members without XML comments. For projects that do not need it, such as test projects, set `GenerateDocumentationFile` to `false`, or add `CS1591` to `NoWarn`.
 - `Deterministic` is `true`.
 - `ContinuousIntegrationBuild` and `DeterministicSourcePaths` are `true` in a CI environment.
 
 These defaults are set before the SDK defaults, so they apply to all projects. Set any of these properties in your project file to override it. To disable all of them, set `UseStandardsPackaging` to `false` in a `Directory.Build.props` file. The package reads this property before the project file loads.
 
 **Symbol packages (`.snupkg`):** an embedded PDB leaves no `.pdb` file for a symbol package. If a project sets `IncludeSymbols` to `true` with `SymbolPackageFormat` `snupkg`, pack fails with error `EMBEDDED_PDB_SNUPKG`. To publish a `.snupkg`, for example to nuget.org, set `DebugType` to `portable` in that project.
-
-For packages, also consider setting `GenerateDocumentationFile` to `true` to include IntelliSense documentation.
 
 #### Recommended: Source Link
 
@@ -140,6 +139,7 @@ Use [Source Link](https://learn.microsoft.com/en-us/dotnet/standard/library-guid
   - Git commands time out after `StandardsGitTimeout` milliseconds.
   - The commit hash suffix is dropped only when the chosen version tag is on the current commit. In 3.x, any tag on the commit dropped it, so a commit with only another component's tag got the same version as an earlier release.
 - **Packaging:** Projects build with an embedded PDB by default. Projects that publish a `.snupkg` must set `DebugType` to `portable`; see [Packaging Defaults](#--packaging-defaults). `PublishRepositoryUrl` is `true`, and `ContinuousIntegrationBuild` is `true` in CI.
+  - Projects now build an XML documentation file by default, so public members without XML comments show warning `CS1591`. With `-warnaserror`, these warnings fail the build. Add XML comments, or set `GenerateDocumentationFile` to `false` or add `CS1591` to `NoWarn` in projects that do not need documentation.
 - **Outdated packages check:**
   - The check works with the .NET 10 and later SDKs.
   - It adds the `patch` level.

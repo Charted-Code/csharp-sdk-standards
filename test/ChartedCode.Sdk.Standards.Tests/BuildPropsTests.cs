@@ -112,7 +112,7 @@ public sealed class BuildPropsTests
 		var repository = TestRepository.Create();
 		repository.WriteFile("Directory.Build.props", "<Project><PropertyGroup><Authors>Tests</Authors></PropertyGroup></Project>");
 		repository.WriteFile("App/App.csproj", Projects.Consumer(Projects.NoGitVersioning, """<PackageReference Include="Newtonsoft.Json" Version="13.0.1" />"""));
-		repository.WriteFile("App/Library.cs", Projects.EmptyClass);
+		repository.WriteFile("App/Library.cs", Projects.DocumentedClass);
 
 		var result = repository.Dotnet("App", ["build", "-warnaserror"]).AssertSuccess();
 		StringAssert.Contains(result.Output, "warning NO_LOCK_FILE");

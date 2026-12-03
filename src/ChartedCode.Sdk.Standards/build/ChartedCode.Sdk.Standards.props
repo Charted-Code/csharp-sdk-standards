@@ -25,6 +25,9 @@
     <!-- Source Link: record the repository URL and embed generated sources that are not in source control. -->
     <PublishRepositoryUrl Condition="'$(PublishRepositoryUrl)' == ''">true</PublishRepositoryUrl>
     <EmbedUntrackedSources Condition="'$(EmbedUntrackedSources)' == ''">true</EmbedUntrackedSources>
+    <!-- IntelliSense: build the XML documentation file and include it in the package. This also turns on warning CS1591 for public members without XML comments. -->
+    <!-- The SDK reads this property during evaluation, so it must be set here and not in a target. -->
+    <GenerateDocumentationFile Condition="'$(GenerateDocumentationFile)' == ''">true</GenerateDocumentationFile>
     <!-- Same output for the same input. In CI, also use repository-relative source paths. -->
     <Deterministic Condition="'$(Deterministic)' == ''">true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(ContinuousIntegrationBuild)' == '' And '$(CIEnv)' != ''">true</ContinuousIntegrationBuild>

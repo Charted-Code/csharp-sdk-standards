@@ -26,6 +26,19 @@ public sealed class PackagingTests
 	}
 
 	[TestMethod]
+	public void PackIncludesTheDocumentationFile()
+	{
+		var repository = TestRepository.Create();
+		repository.WriteFile("App/App.csproj", Projects.Consumer(Properties));
+		repository.WriteFile("App/Library.cs", Projects.EmptyClass);
+
+		var result = repository.Dotnet("App", ["pack", "--output", "out"]).AssertSuccess();
+
+		CollectionAssert.Contains(Entries(repository.PathOf("App/out/App.1.0.0.nupkg")), "lib/net10.0/App.xml");
+		StringAssert.Contains(result.Output, "warning CS1591");
+	}
+
+	[TestMethod]
 	public void SymbolPackageWithTheEmbeddedDefaultExplainsTheFix()
 	{
 		var repository = TestRepository.Create();
@@ -62,6 +75,7 @@ public sealed class PackagingTests
 		repository.Dotnet("App", ["build"]).AssertSuccess();
 
 		Assert.IsTrue(File.Exists(repository.PathOf("App/bin/Debug/net10.0/App.pdb")));
+		Assert.IsFalse(File.Exists(repository.PathOf("App/bin/Debug/net10.0/App.xml")));
 	}
 
 	private static List<string> Entries(string packagePath)
