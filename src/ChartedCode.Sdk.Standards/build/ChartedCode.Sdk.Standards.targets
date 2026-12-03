@@ -9,4 +9,10 @@
     <DocumentationFile></DocumentationFile>
   </PropertyGroup>
 
+  <!-- Applications keep the XML documentation file, because OpenAPI tools read it, but do not report CS1591. Public types in an application, such as controllers, are not a package API. -->
+  <!-- OutputType is final here. The compiler reads NoWarn when it runs. -->
+  <PropertyGroup Label="StandardsPackaging" Condition="'$(_StandardsDocumentationFileDefault)' == 'true' And '$(IsTestProject)' != 'true' And '$(OutputType)' != 'Library'">
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
 </Project>

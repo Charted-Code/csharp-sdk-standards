@@ -34,14 +34,30 @@ public sealed class GitVersioningTests
 	}
 
 	[TestMethod]
-	public void TagsThatAreNotVersionsAreIgnored()
+	[DataRow("deployed-prod")]
+	[DataRow("2024-release")]
+	[DataRow("20231201")]
+	public void TagsThatAreNotVersionsAreIgnored(string tag)
 	{
 		var repository = CreateRepository();
 		repository.Tag("1.2.0");
 		repository.Commit("deployed");
-		repository.Tag("deployed-prod");
+		repository.Tag(tag);
 
 		Assert.AreEqual($"1.2.0-x{repository.ShortHead()}", repository.GetVersion("App"));
+	}
+
+	[TestMethod]
+	public void CIBuildWithoutGitFails()
+	{
+		var repository = TestRepository.Create(initializeGit: false);
+		repository.WriteFile("App/App.csproj", Projects.Consumer(Projects.NoBuildPropsCopy + Projects.NoOutdatedCheck));
+		repository.WriteFile("App/Library.cs", Projects.EmptyClass);
+
+		var result = repository.Dotnet("App", ["build"], new Dictionary<string, string> { ["CI"] = "true" });
+
+		Assert.AreNotEqual(0, result.ExitCode, result.Output);
+		StringAssert.Contains(result.Output, "error GIT_VERSION_FAILED");
 	}
 
 	[TestMethod]

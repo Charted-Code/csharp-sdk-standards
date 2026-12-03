@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text.Json;
 using System.Reflection.PortableExecutable;
 
 namespace ChartedCode.Sdk.Standards.Tests;
@@ -79,6 +80,66 @@ public sealed class PackagingTests
 		repository.Dotnet("App", ["build"]).AssertSuccess();
 
 		Assert.IsTrue(File.Exists(repository.PathOf("App/bin/Debug/net10.0/SymbolsLibrary.pdb")));
+	}
+
+	[TestMethod]
+	public void ApplicationsKeepTheDocumentationFileWithoutCS1591()
+	{
+		var repository = TestRepository.Create();
+		repository.WriteFile("App/App.csproj", Projects.Consumer(Properties + "<OutputType>Exe</OutputType>"));
+		repository.WriteFile("App/Program.cs", "System.Console.WriteLine();\nnamespace Fixture { public class Controller { public void Get() { } } }\n");
+
+		var result = repository.Dotnet("App", ["build"]).AssertSuccess();
+
+		Assert.IsTrue(File.Exists(repository.PathOf("App/bin/Debug/net10.0/App.xml")));
+		Assert.DoesNotContain("CS1591", result.Output);
+	}
+
+	[TestMethod]
+	public void PackWithoutARepositoryUrlWarns()
+	{
+		var repository = TestRepository.Create();
+		repository.WriteFile("App/App.csproj", Projects.Consumer(Properties));
+		repository.WriteFile("App/Library.cs", Projects.EmptyClass);
+		repository.Commit();
+
+		var result = repository.Dotnet("App", ["pack", "--output", "out"]).AssertSuccess();
+
+		StringAssert.Contains(result.Output, "warning PACKAGE_METADATA");
+	}
+
+	[TestMethod]
+	public void PackGetsTheRepositoryUrlFromTheGitRemote()
+	{
+		var repository = TestRepository.Create();
+		repository.WriteFile("App/App.csproj", Projects.Consumer(Properties));
+		repository.WriteFile("App/Library.cs", Projects.EmptyClass);
+		repository.Commit();
+		repository.Git("remote", "add", "origin", "https://github.com/example/repository.git");
+
+		var result = repository.Dotnet("App", ["pack", "--output", "out"]).AssertSuccess();
+
+		Assert.DoesNotContain("PACKAGE_METADATA", result.Output);
+	}
+
+	[TestMethod]
+	[DataRow("TF_BUILD=True", "true", DisplayName = "Azure Pipelines")]
+	[DataRow("GITHUB_ACTIONS=true", "true", DisplayName = "GitHub Actions")]
+	[DataRow("BUILD_ID=7;BUILD_URL=https://jenkins.example/job/7/", "true", DisplayName = "Jenkins")]
+	[DataRow("CI=false;TF_BUILD=True", "", DisplayName = "CI=false turns detection off")]
+	[DataRow("", "", DisplayName = "Local build")]
+	public void CISystemsAreDetected(string variables, string expected)
+	{
+		var repository = TestRepository.Create();
+		repository.WriteFile("App/App.csproj", Projects.Consumer(Properties));
+		repository.WriteFile("App/Library.cs", Projects.EmptyClass);
+		var environment = variables.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(variable => variable.Split('=', 2)).ToDictionary(parts => parts[0], parts => parts[1]);
+
+		var result = repository.Dotnet("App", ["msbuild", "-restore", "-t:StandardsGitVersioning", "-getProperty:ContinuousIntegrationBuild", "-getProperty:CIEnv"], environment).AssertSuccess();
+
+		// With more than one property, MSBuild writes them as JSON after the restore output.
+		using var json = JsonDocument.Parse(result.Output[result.Output.IndexOf('{')..]);
+		Assert.AreEqual(expected, json.RootElement.GetProperty("Properties").GetProperty("ContinuousIntegrationBuild").GetString());
 	}
 
 	[TestMethod]

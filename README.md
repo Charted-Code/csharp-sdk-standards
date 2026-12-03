@@ -50,15 +50,17 @@ Disable this feature by setting `UseStandardsBuildProps` to `false`.
 
 ### **- CI Detection**
 
-A CI environment is one where the `CI` environment variable has a value other than `false`, `0`, `n`, or `no`.
+A CI environment is one where the `CI` environment variable has a value other than `false`, `0`, `n`, or `no`. CI systems that do not set `CI` are also detected, with the same variables as Microsoft's `DotNet.ReproducibleBuilds` package: Azure Pipelines (`TF_BUILD`), GitHub Actions (`GITHUB_ACTIONS`), AppVeyor, Travis CI, CircleCI, AWS CodeBuild, Jenkins, Google Cloud Build, TeamCity, and JetBrains Space. Set `CI` to `false` to build as a local build on any of them.
+
+In a CI environment, the template enables locked restore, and the package sets `ContinuousIntegrationBuild` and `DeterministicSourcePaths` and makes git versioning errors fail the build.
 
 ### **- Git Versioning**
 
 Automatically generate the `Version` property based upon the Git Tag Version. When the version tag is not on the current commit, the short commit hash is appended as a pre-release suffix (for example `1.2.0-x6b6f341`). Other tags on the commit, such as another component's prefix tag, do not count. The commit hash is available in the `GitCommitHash` and `GitCommitHashShort` properties.
 
-- Each git command times out after `StandardsGitTimeout` milliseconds (default 10000). When a git command fails or times out, a CI build fails with error `GIT_VERSION_FAILED`, because the version would be wrong. A local build shows a message instead.
+- Each git command times out after `StandardsGitTimeout` milliseconds (default 10000). When a git command fails or times out, or the project is not in a git repository, a CI build fails with error `GIT_VERSION_FAILED`, because the version would be wrong. A local build shows a message instead.
 - Reports build messages, not warnings, so builds that use `-warnaserror` do not fail.
-- Only tags that start with a digit or `v` are version tags. Other tags, such as `deployed-prod`, are ignored.
+- Version tags start with a number or `v`, followed by a dot: `1.2`, `1.2.3`, `v1.2.3`, or `1.2.3-rc1`. Other tags, such as `deployed-prod` or `2024-release`, are ignored.
 
 **Shallow clones:** a shallow clone has no tags, so the version is `0.0.0` with the commit hash. `actions/checkout` makes a shallow clone by default. Fetch the full history. A treeless clone (`filter: tree:0`) gets all commits and tags without the file contents of old commits:
 
@@ -129,8 +131,9 @@ Sets these defaults so packages include debug and source information on every Nu
 - `DebugType` is `embedded`. The PDB is inside the assembly, so a separate `.pdb` file or symbol package is not needed. GitHub Packages does not accept symbol packages (`.snupkg`).
 - `PublishRepositoryUrl` is `true`.
 - `EmbedUntrackedSources` is `true`.
-- `GenerateDocumentationFile` is `true`, except in test projects. The build makes the XML documentation file for IntelliSense, and pack includes it. This also turns on warning `CS1591` for public members without XML comments. For other projects that do not need it, set `GenerateDocumentationFile` to `false`, or add `CS1591` to `NoWarn`. A test project is one where `IsTestProject` is `true`, as Microsoft.NET.Test.Sdk and MSTest.Sdk set it. To build the file in a test project, set `GenerateDocumentationFile` to `true` in a `Directory.Build.props` file, which loads before this package.
+- `GenerateDocumentationFile` is `true`, except in test projects. The build makes the XML documentation file for IntelliSense, and pack includes it. This also turns on warning `CS1591` for public members without XML comments, but only in libraries: applications (an `OutputType` other than `Library`) keep the file, which OpenAPI tools read, without `CS1591`. For other projects that do not need it, set `GenerateDocumentationFile` to `false`, or add `CS1591` to `NoWarn`. A test project is one where `IsTestProject` is `true`, as Microsoft.NET.Test.Sdk and MSTest.Sdk set it. To build the file in a test project, set `GenerateDocumentationFile` to `true` in a `Directory.Build.props` file, which loads before this package.
 - `EnablePackageValidation` is `true`. Pack checks that the API of each target framework in the package is compatible with the others, and fails with a `CP` error when it is not. To also compare with an earlier release, see [Package validation baseline](#package-validation-baseline).
+- Pack shows warning `PACKAGE_METADATA` when the package has no repository URL. GitHub Packages uses it to link the package to its repository. With a git remote, Source Link sets it. Set `CheckPackageMetadata` to `false` to turn off the check.
 - `CopyDebugSymbolFilesFromPackages` is `true`. The build copies the `.pdb` files of referenced packages to the output, so stack traces show their line numbers.
 - `Deterministic` is `true`.
 - `ContinuousIntegrationBuild` and `DeterministicSourcePaths` are `true` in a CI environment.
@@ -171,6 +174,9 @@ These settings are not defaults, because they change code or add many warnings. 
 | `<Nullable>enable</Nullable>` | Nullable reference type warnings. |
 | `<AnalysisLevel>latest-recommended</AnalysisLevel>` | More .NET code quality (`CA`) rules as warnings. |
 | `-warnaserror` in CI builds | Warnings fail the build. `OUTDATED`, `OUTDATED_CHECK_FAILED`, and `NO_LOCK_FILE` stay warnings. |
+| `dotnet restore -warnaserror:NU1901,NU1902,NU1903,NU1904` in CI | Restore fails on any vulnerable package, also a transitive one. Only the audit warnings become errors. `dotnet list package --vulnerable` does not fail when it finds a vulnerability. |
+| `Microsoft.CodeAnalysis.PublicApiAnalyzers` package | Records the public API in `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt`, and warns about every API change. Unlike the package validation baseline, it needs no package feed. |
+| `<IsAotCompatible>true</IsAotCompatible>` | Trimming and native AOT analyzers for libraries. They need a `net8.0` or later target framework. A library that targets only `netstandard2.0` gets warning `NETSDK1210`; add a `net8.0` target framework, or set it only for that target framework. |
 | [Central Package Management](https://learn.microsoft.com/en-us/nuget/consume-packages/central-package-management) | One version of each package for all projects, in `Directory.Packages.props`. |
 | `Microsoft.Sbom.Targets` package with `<GenerateSBOM>true</GenerateSBOM>` | Pack adds a software bill of materials (SBOM) to the package. |
 
@@ -198,18 +204,21 @@ Restore downloads the baseline package, and restore does not load the props of t
 - **Analyzers:** Roslynator is pinned to 5.0.1 (was floating `4.*`). Roslynator 5 removed some obsolete rules; see the [Roslynator changelog](https://github.com/dotnet/roslynator/blob/main/CHANGELOG.md).
 - **Rules:** The rules moved from a ruleset to a global AnalyzerConfig file. Move rule overrides from a `CodeAnalysisRuleSet` file to `.editorconfig`.
 - **Lock files and audit:** The settings moved to `Directory.Build.props`, which the first build creates when the project has none. 3.x set them in the package, so they did not apply to the first restore of a clean checkout, and `CheckPackageVersions=false` also turned off lock files. 3.x was meant to enable lock files only for applications, but it checked `OutputType` before the project set it, so it enabled them for libraries too. 4.x enables them for all projects on purpose. If you already have a `Directory.Build.props` without lock files enabled, the build shows warning `NO_LOCK_FILE`. `RestoreForceEvaluate` now applies only outside CI, so CI keeps the locked versions. The template sets `NuGetAuditMode` to `all`; add it to your own `Directory.Build.props` to also audit transitive packages.
-- **CI detection:** `CI=false`, `0`, `n`, or `no` no longer counts as a CI environment.
+- **CI detection:** `CI=false`, `0`, `n`, or `no` no longer counts as a CI environment. Azure Pipelines, Jenkins, TeamCity, and other CI systems that do not set `CI` are now detected. The template has the same detection; copy it into a `Directory.Build.props` that you already have.
 - **Versioning:**
   - Version messages are no longer warnings.
   - The commit hash is no longer appended to `Description`.
   - Git commands time out after `StandardsGitTimeout` milliseconds. A failed or timed-out git command fails a CI build with error `GIT_VERSION_FAILED`.
   - The commit hash suffix is dropped only when the chosen version tag is on the current commit. In 3.x, any tag on the commit dropped it, so a commit with only another component's tag got the same version as an earlier release.
-  - Only tags that start with a digit or `v` are version tags. In 3.x, a nearer tag such as `deployed-prod` became the version and failed the build.
+  - Version tags start with a number or `v`, followed by a dot (`1.2`, `v1.2.3`). In 3.x, a nearer tag such as `deployed-prod` or `2024-release` became the version, which was wrong or failed the build.
   - A shallow clone now shows a message that explains the `0.0.0` version. Use `fetch-depth: 0` in CI; see [Git Versioning](#--git-versioning).
+  - A CI build that is not in a git repository fails with `GIT_VERSION_FAILED`. Set `UseStandardsGitVersioning` to `false` for builds from a source archive.
 - **Packaging:** Projects build with an embedded PDB by default. Projects that publish a `.snupkg` must set `DebugType` to `portable`; see [Packaging Defaults](#--packaging-defaults). `PublishRepositoryUrl` is `true`, and `ContinuousIntegrationBuild` is `true` in CI.
   - Projects other than test projects now build an XML documentation file by default, so public members without XML comments show warning `CS1591`. With `-warnaserror`, these warnings fail the build. Add XML comments, or set `GenerateDocumentationFile` to `false` or add `CS1591` to `NoWarn` in projects that do not need documentation.
   - Pack validates the API of each target framework (`EnablePackageValidation`). A package whose target frameworks have different APIs now fails pack with a `CP` error. Fix the API, or set `EnablePackageValidation` to `false`.
   - The build copies `.pdb` files from referenced packages to the output (`CopyDebugSymbolFilesFromPackages`).
+  - Applications build the XML documentation file without `CS1591`.
+  - Pack warns with `PACKAGE_METADATA` when the package has no repository URL.
 - **Code style:** `EnforceCodeStyleInBuild` is `true`, so `IDE` rules that your `.editorconfig` sets to `warning` or `error` now also apply in command line and CI builds.
 - **Outdated packages check:**
   - The check works with the .NET 10 and later SDKs.

@@ -4,10 +4,14 @@
   <!-- Properties that must win over SDK defaults are set here, in property groups. Properties set inside a target do not change what the SDK already evaluated. -->
 
 
-  <!-- CI detection. CIEnv only has a value when CI has a positive value. Some CI systems set CI to their own name instead of 'true'. -->
+  <!-- CI detection, as in DotNet.ReproducibleBuilds. CIEnv only has a value in a CI environment. Some CI systems set CI to their own name instead of 'true', and some do not set CI. -->
+  <!-- CI set to false, 0, n, or no turns detection off, also when a CI system variable is set. -->
   <PropertyGroup Label="StandardsCI">
     <CIEnv>$(CI.ToLowerInvariant())</CIEnv>
-    <CIEnv Condition="'$(CIEnv)' == 'false' Or '$(CIEnv)' == '0' Or '$(CIEnv)' == 'n' Or '$(CIEnv)' == 'no'"></CIEnv>
+    <_StandardsCIOff Condition="'$(CIEnv)' == 'false' Or '$(CIEnv)' == '0' Or '$(CIEnv)' == 'n' Or '$(CIEnv)' == 'no'">true</_StandardsCIOff>
+    <CIEnv Condition="'$(_StandardsCIOff)' == 'true'"></CIEnv>
+    <!-- Azure Pipelines, GitHub Actions, AppVeyor, Travis CI, CircleCI, AWS CodeBuild, Jenkins, Google Cloud Build, TeamCity, JetBrains Space -->
+    <CIEnv Condition="'$(CIEnv)' == '' And '$(_StandardsCIOff)' != 'true' And ('$(TF_BUILD)' == 'true' Or '$(GITHUB_ACTIONS)' == 'true' Or '$(APPVEYOR)' == 'true' Or '$(TRAVIS)' == 'true' Or '$(CIRCLECI)' == 'true' Or ('$(CODEBUILD_BUILD_ID)' != '' And '$(AWS_REGION)' != '') Or ('$(BUILD_ID)' != '' And '$(BUILD_URL)' != '') Or ('$(BUILD_ID)' != '' And '$(PROJECT_ID)' != '') Or '$(TEAMCITY_VERSION)' != '' Or '$(JB_SPACE_API_URL)' != '')">true</CIEnv>
   </PropertyGroup>
 
   <!-- These warnings do not come from a code change: a newer package was published, or this package was upgraded. Keep them warnings under -warnaserror, so a commit that built yesterday still builds today. -->
@@ -46,6 +50,11 @@
   <!-- An embedded PDB leaves no .pdb file for a symbol package, so pack would fail with the unclear error NU5017. Explain the fix instead. -->
   <Target Name="StandardsSymbolPackageCheck" BeforeTargets="GenerateNuspec" Condition="'$(_StandardsDebugTypeDefault)' == 'true' And '$(DebugType)' == 'embedded' And '$(IncludeSymbols)' == 'true' And '$(SymbolPackageFormat)' == 'snupkg'">
     <Error Code="EMBEDDED_PDB_SNUPKG" Text="ChartedCode.Sdk.Standards: The PDB is embedded in the assembly by default, so a symbol package (.snupkg) would be empty. To publish a .snupkg, set DebugType to 'portable' in the project file. Otherwise remove IncludeSymbols." />
+  </Target>
+
+  <!-- GitHub Packages and other feeds link a package to its repository with RepositoryUrl. With PublishRepositoryUrl, Source Link sets it from the git remote. -->
+  <Target Name="StandardsPackageMetadataCheck" BeforeTargets="GenerateNuspec" Condition="'$(UseStandardsPackaging.ToLowerInvariant())' != 'false' And '$(CheckPackageMetadata.ToLowerInvariant())' != 'false' And '$(RepositoryUrl)' == ''">
+    <Warning Code="PACKAGE_METADATA" File="$(MSBuildProjectFullPath)" Text="ChartedCode.Sdk.Standards: The package has no repository URL. Set RepositoryUrl, or add a git remote so that Source Link sets it. Set CheckPackageMetadata to 'false' to turn off this check." />
   </Target>
 
   <!-- When a project changes DebugType to a separate .pdb file and does not make a symbol package, include the .pdb in the package next to the .dll. -->
@@ -138,10 +147,10 @@
   </Target>
 
   <!-- The newest version tag reachable from the current commit (GitTagVersion). With StandardsGitTagPrefix, prefer tags with that prefix. -->
-  <!-- Only tags that start with a digit or 'v' are versions. Other tags, such as 'deployed-prod', would make the version invalid. -->
+  <!-- Version tags start with a number or 'v', then have a dot (1.2, 1.2.3, v1.2.3-rc1). Other tags, such as 'deployed-prod' or '2024-release', would make the version wrong. -->
   <Target Name="StandardsGitTag">
     <!-- Double quotes work in both sh and cmd.exe. cmd.exe would pass single quotes to git as part of the pattern. -->
-    <Exec Command="git describe --tags --match &quot;$(StandardsGitTagPrefix)[0-9]*&quot; --match &quot;$(StandardsGitTagPrefix)v[0-9]*&quot; --match &quot;$(StandardsGitTagPrefix)V[0-9]*&quot; --abbrev=0 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(StandardsGitTagPrefix)' != ''">
+    <Exec Command="git describe --tags --match &quot;$(StandardsGitTagPrefix)[0-9]*.[0-9]*&quot; --match &quot;$(StandardsGitTagPrefix)v[0-9]*.[0-9]*&quot; --match &quot;$(StandardsGitTagPrefix)V[0-9]*.[0-9]*&quot; --abbrev=0 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(StandardsGitTagPrefix)' != ''">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitTagVersion" />
       <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
     </Exec>
@@ -149,7 +158,7 @@
       <_StandardsGitFailed Condition="'$(GitCommitHash)' != '' And '$(StandardsGitTagPrefix)' != '' And '$(MSBuildLastTaskResult)' == 'false'">true</_StandardsGitFailed>
       <GitTagVersion Condition="'$(StandardsGitTagPrefix)' == '' Or '$(MSBuildLastExitCode)' != '0'"></GitTagVersion>
     </PropertyGroup>
-    <Exec Command="git describe --tags --match &quot;[0-9]*&quot; --match &quot;v[0-9]*&quot; --match &quot;V[0-9]*&quot; --abbrev=0 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(GitTagVersion)' == ''">
+    <Exec Command="git describe --tags --match &quot;[0-9]*.[0-9]*&quot; --match &quot;v[0-9]*.[0-9]*&quot; --match &quot;V[0-9]*.[0-9]*&quot; --abbrev=0 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(GitTagVersion)' == ''">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitTagVersion" />
       <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
     </Exec>
@@ -171,7 +180,7 @@
       <_StandardsReleaseCommit Condition="'$(GitTagVersion)' != '' And $([System.String]::Copy(';$(GitTagHere);').Contains(';$(GitTagVersion);'))">true</_StandardsReleaseCommit>
     </PropertyGroup>
     <!-- Messages instead of warnings, so builds that use -warnaserror do not fail. -->
-    <Message Importance="High" Text="ChartedCode.Sdk.Standards: Project not using git. Specify UseStandardsGitVersioning = 'false' to disable." Condition="'$(GitCommitHash)' == ''" />
+    <Message Importance="High" Text="ChartedCode.Sdk.Standards: Project not using git. Specify UseStandardsGitVersioning = 'false' to disable." Condition="'$(GitCommitHash)' == '' And '$(CIEnv)' == ''" />
     <Message Importance="High" Code="VERSION_IGNORED" Text="ChartedCode.Sdk.Standards: Ignoring any defined version properties since git versioning is enabled. $(Version)" Condition="'$(Version)' != '1.0.0' Or '$(VersionPrefix)' != '1.0.0' Or '$(VersionSuffix)' != ''" />
     <Message Importance="High" Code="NO_GIT_TAGS" Text="ChartedCode.Sdk.Standards: No version tags exist on the repository. Defaulting to 0.0.0" Condition="'$(GitTagVersion)' == '' And '$(_StandardsGitShallow)' != 'true'" />
     <Message Importance="High" Code="NO_GIT_TAGS" Text="ChartedCode.Sdk.Standards: No version tag found because this is a shallow clone. Defaulting to 0.0.0. Fetch the full history, for example with actions/checkout fetch-depth: 0." Condition="'$(GitTagVersion)' == '' And '$(_StandardsGitShallow)' == 'true'" />
@@ -194,6 +203,7 @@
     <!-- A wrong version must not be published, so a git failure stops a CI build. Locally it is a message, so a slow repository does not block development. -->
     <Message Importance="High" Text="ChartedCode.Sdk.Standards: A git command failed or timed out, so the version $(Version) may be wrong. Increase StandardsGitTimeout (now $(StandardsGitTimeout) ms) if git is slow." Condition="'$(_StandardsGitFailed)' == 'true' And '$(CIEnv)' == ''" />
     <Error Code="GIT_VERSION_FAILED" Text="ChartedCode.Sdk.Standards: A git command failed or timed out, so the version $(Version) would be wrong. Increase StandardsGitTimeout (now $(StandardsGitTimeout) ms), or set UseStandardsGitVersioning to 'false'." Condition="'$(_StandardsGitFailed)' == 'true' And '$(CIEnv)' != ''" />
+    <Error Code="GIT_VERSION_FAILED" Text="ChartedCode.Sdk.Standards: This CI build is not in a git repository, so the version would be $(Version). Build from a git clone, or set UseStandardsGitVersioning to 'false'." Condition="'$(GitCommitHash)' == '' And '$(_StandardsGitFailed)' != 'true' And '$(CIEnv)' != ''" />
   </Target>
 
 
