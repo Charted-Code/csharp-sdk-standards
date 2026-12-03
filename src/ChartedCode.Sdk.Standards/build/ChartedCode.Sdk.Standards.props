@@ -23,6 +23,7 @@
     <_StandardsDebugTypeDefault Condition="'$(DebugType)' == '' And '$(DebugSymbols)' != 'false'">true</_StandardsDebugTypeDefault>
     <DebugType Condition="'$(_StandardsDebugTypeDefault)' == 'true'">embedded</DebugType>
     <!-- Source Link: record the repository URL and embed generated sources that are not in source control. -->
+    <!-- Do not embed all sources (EmbedAllSources). Source Link points the debugger to the source in the repository. -->
     <PublishRepositoryUrl Condition="'$(PublishRepositoryUrl)' == ''">true</PublishRepositoryUrl>
     <EmbedUntrackedSources Condition="'$(EmbedUntrackedSources)' == ''">true</EmbedUntrackedSources>
     <!-- IntelliSense: build the XML documentation file and include it in the package. This also turns on warning CS1591 for public members without XML comments. -->
@@ -37,6 +38,14 @@
   <!-- An embedded PDB leaves no .pdb file for a symbol package, so pack would fail with the unclear error NU5017. Explain the fix instead. -->
   <Target Name="StandardsSymbolPackageCheck" BeforeTargets="GenerateNuspec" Condition="'$(_StandardsDebugTypeDefault)' == 'true' And '$(DebugType)' == 'embedded' And '$(IncludeSymbols)' == 'true' And '$(SymbolPackageFormat)' == 'snupkg'">
     <Error Code="EMBEDDED_PDB_SNUPKG" Text="ChartedCode.Sdk.Standards: The PDB is embedded in the assembly by default, so a symbol package (.snupkg) would be empty. To publish a .snupkg, set DebugType to 'portable' in the project file. Otherwise remove IncludeSymbols." />
+  </Target>
+
+  <!-- When a project changes DebugType to a separate .pdb file and does not make a symbol package, include the .pdb in the package next to the .dll. -->
+  <!-- Pack reads this list when GenerateNuspec runs, after the project file set DebugType and IncludeSymbols. Consumers copy the .pdb only with CopyDebugSymbolFilesFromPackages. -->
+  <Target Name="StandardsPackagePdb" BeforeTargets="GenerateNuspec" Condition="'$(UseStandardsPackaging.ToLowerInvariant())' != 'false' And '$(DebugType)' != '' And '$(DebugType)' != 'embedded' And '$(DebugType)' != 'none' And '$(IncludeSymbols)' != 'true' And !$(AllowedOutputExtensionsInPackageBuildOutputFolder.Contains('.pdb'))">
+    <PropertyGroup>
+      <AllowedOutputExtensionsInPackageBuildOutputFolder>$(AllowedOutputExtensionsInPackageBuildOutputFolder);.pdb</AllowedOutputExtensionsInPackageBuildOutputFolder>
+    </PropertyGroup>
   </Target>
 
 
@@ -79,7 +88,8 @@
     <StandardsGitTimeout Condition="'$(StandardsGitTimeout)' == ''">10000</StandardsGitTimeout>
   </PropertyGroup>
 
-  <!-- Runs first for every project so the version is available wherever needed, including the inner builds of a multi-target project. -->
+  <!-- Runs first (InitialTargets) for every project so the version is available wherever needed, including the inner builds of a multi-target project. -->
+  <!-- BeforeBuild is not sufficient: multi-target builds and ProjectReference builds then do not get the correct version. -->
   <!-- Each git command times out after StandardsGitTimeout milliseconds. -->
   <!-- With IgnoreExitCode, a git error such as 'no tags' does not fail the Exec task. A timeout does, and MSBuildLastTaskResult is then false. -->
   <Target Name="StandardsGitVersioning" Condition="'$(UseStandardsGitVersioning.ToLowerInvariant())' != 'false'" DependsOnTargets="StandardsGitCommit;StandardsGitTag;StandardsGitVersion" />
@@ -183,11 +193,12 @@
     <_OutdatedPackageCache>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'chartedcode-outdated-packages.txt'))</_OutdatedPackageCache>
   </PropertyGroup>
 
+  <!-- Outdated packages check entry target. The steps in DependsOnTargets run first. -->
   <!-- Ideally this would only run as a part of restore, requires https://github.com/NuGet/Home/issues/7617 -->
   <!-- Runs once per project: in the outer build of a multi-target project, otherwise before compile. 'dotnet list package' reports every target framework in one run. -->
   <!-- Skip editor design-time builds (Visual Studio, C# Dev Kit) to keep them fast. -->
   <Target Name="OutdatedPackageCheck" BeforeTargets="CoreCompile;DispatchToInnerBuilds" Condition="'$(CheckPackageVersions)' != 'false' And '$(DesignTimeBuild)' != 'true' And ('$(TargetFrameworks)' == '' Or '$(IsCrossTargetingBuild)' == 'true')" DependsOnTargets="OutdatedPackageCheckLevels;OutdatedPackageCheckCached;OutdatedPackageCheckLatest;OutdatedPackageCheckMinor;OutdatedPackageCheckPatch;OutdatedPackageCheckSave">
-    <!-- Stopwatch -->
+    <!-- Show the time that the check took. -->
     <PropertyGroup>
       <ElapsedTicks>$([MSBuild]::Subtract($([System.DateTime]::UtcNow.Ticks), $(StartTicks)))</ElapsedTicks>
       <Elapsed>$([System.TimeSpan]::FromTicks($(ElapsedTicks)).TotalSeconds)</Elapsed>
@@ -261,6 +272,7 @@
 
   <!-- Run 'dotnet list package' once per level that has packages. Each run excludes the packages of the other levels. -->
   <!-- The inner builds only run 'dotnet list package', so they skip git versioning. -->
+  <!-- Check for latest version changes. -->
   <Target Name="OutdatedPackageCheckLatest" Condition="'$(_OutdatedPackageCacheHit)' != 'true' And '@(CheckForLatest)' != ''">
     <PropertyGroup>
       <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForMinor);@(CheckForPatch)</ExcludeOutdatedPackages>
@@ -270,6 +282,7 @@
     </MSBuild>
   </Target>
 
+  <!-- Check for minor version changes. -->
   <Target Name="OutdatedPackageCheckMinor" Condition="'$(_OutdatedPackageCacheHit)' != 'true' And '@(CheckForMinor)' != ''">
     <PropertyGroup>
       <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForLatest);@(CheckForPatch)</ExcludeOutdatedPackages>
@@ -279,6 +292,7 @@
     </MSBuild>
   </Target>
 
+  <!-- Check for patch version changes. -->
   <Target Name="OutdatedPackageCheckPatch" Condition="'$(_OutdatedPackageCacheHit)' != 'true' And '@(CheckForPatch)' != ''">
     <PropertyGroup>
       <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForLatest);@(CheckForMinor)</ExcludeOutdatedPackages>

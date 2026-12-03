@@ -1,6 +1,7 @@
 <Project TreatAsLocalProperty="CIEnv">
 
 	<!-- Created by ChartedCode.Sdk.Standards. Commit this file. You can edit it. The package does not overwrite an existing Directory.Build.props. -->
+	<!-- To stop the package from creating this file, set UseStandardsBuildProps to 'false' in the project file. -->
 	<!-- Restore reads these settings before it imports package props, so they must be in this file. -->
 
 	<!-- CI detection. CIEnv only has a value when CI has a positive value. Some CI systems set CI to their own name instead of 'true'. -->

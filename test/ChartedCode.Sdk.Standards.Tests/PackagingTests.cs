@@ -53,6 +53,18 @@ public sealed class PackagingTests
 	}
 
 	[TestMethod]
+	public void PackIncludesThePdbWithPortableDebugType()
+	{
+		var repository = TestRepository.Create();
+		repository.WriteFile("App/App.csproj", Projects.Consumer(Properties + "<DebugType>portable</DebugType>"));
+		repository.WriteFile("App/Library.cs", Projects.EmptyClass);
+
+		repository.Dotnet("App", ["pack", "--output", "out"]).AssertSuccess();
+
+		CollectionAssert.Contains(Entries(repository.PathOf("App/out/App.1.0.0.nupkg")), "lib/net10.0/App.pdb");
+	}
+
+	[TestMethod]
 	public void SymbolPackageWorksWithPortableDebugType()
 	{
 		var repository = TestRepository.Create();
@@ -62,6 +74,7 @@ public sealed class PackagingTests
 		repository.Dotnet("App", ["pack", "--output", "out"]).AssertSuccess();
 
 		CollectionAssert.Contains(Entries(repository.PathOf("App/out/App.1.0.0.snupkg")), "lib/net10.0/App.pdb");
+		CollectionAssert.DoesNotContain(Entries(repository.PathOf("App/out/App.1.0.0.nupkg")), "lib/net10.0/App.pdb");
 	}
 
 	[TestMethod]

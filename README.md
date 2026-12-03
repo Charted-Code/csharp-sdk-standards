@@ -119,6 +119,21 @@ These defaults are set before the SDK defaults, so they apply to all projects. S
 
 **Symbol packages (`.snupkg`):** an embedded PDB leaves no `.pdb` file for a symbol package. If a project sets `IncludeSymbols` to `true` with `SymbolPackageFormat` `snupkg`, pack fails with error `EMBEDDED_PDB_SNUPKG`. To publish a `.snupkg`, for example to nuget.org, set `DebugType` to `portable` in that project.
 
+**Separate `.pdb` file:** when a project sets `DebugType` to `portable` (or another type that makes a `.pdb` file) and `IncludeSymbols` is not `true`, pack puts the `.pdb` in the package next to the `.dll`. Consumers get line numbers from this `.pdb` only when they set `CopyDebugSymbolFilesFromPackages` to `true`. With the embedded default, consumers get line numbers without a setting.
+
+#### What the PDB contains
+
+The PDB lets debuggers and stack traces show file names, line numbers, and local variable names. It contains:
+
+- The source file paths. A CI build records repository-relative paths (`/_/src/...`). A local build records absolute paths, which can include your user name. Publish packages only from CI.
+- Line numbers and local variable names.
+- The Source Link repository URL and commit. `PublishRepositoryUrl` also puts these in the package. A private repository still requires sign-in to read the source.
+- The full text of generated source files that are not in source control (`EmbedUntrackedSources`), such as source generator output. Do not compile secrets into code: a secret in code is also in the assembly, with or without a PDB.
+
+The PDB does not contain the source files that are in source control. Source Link points the debugger to them. Decompilers can show the types, methods, and string literals of any assembly without a PDB.
+
+Production builds use the same defaults. The build does not know the environment where the assembly will run, and one build output can go to all environments. To build an assembly without debug information, set `DebugType` to `none` in the project file.
+
 #### Recommended: Source Link
 
 Use [Source Link](https://learn.microsoft.com/en-us/dotnet/standard/library-guidance/sourcelink) with this package, so debuggers can download the exact source of a package from the repository. The embedded PDB carries the Source Link data, and `PublishRepositoryUrl` and `ContinuousIntegrationBuild` make the package point to the right commit with stable paths.
