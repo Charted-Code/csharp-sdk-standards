@@ -191,7 +191,9 @@
       <Version Condition="'$(VersionSuffix)' != ''">$(VersionPrefix)-$(VersionSuffix)</Version>
       <PackageVersion>$(Version)</PackageVersion>
     </PropertyGroup>
-    <Message Importance="High" Text="ChartedCode.Sdk.Standards: A git command failed or timed out, so the version $(Version) may be wrong. Increase StandardsGitTimeout (now $(StandardsGitTimeout) ms) if git is slow." Condition="'$(_StandardsGitFailed)' == 'true'" />
+    <!-- A wrong version must not be published, so a git failure stops a CI build. Locally it is a message, so a slow repository does not block development. -->
+    <Message Importance="High" Text="ChartedCode.Sdk.Standards: A git command failed or timed out, so the version $(Version) may be wrong. Increase StandardsGitTimeout (now $(StandardsGitTimeout) ms) if git is slow." Condition="'$(_StandardsGitFailed)' == 'true' And '$(CIEnv)' == ''" />
+    <Error Code="GIT_VERSION_FAILED" Text="ChartedCode.Sdk.Standards: A git command failed or timed out, so the version $(Version) would be wrong. Increase StandardsGitTimeout (now $(StandardsGitTimeout) ms), or set UseStandardsGitVersioning to 'false'." Condition="'$(_StandardsGitFailed)' == 'true' And '$(CIEnv)' != ''" />
   </Target>
 
 

@@ -56,7 +56,7 @@ A CI environment is one where the `CI` environment variable has a value other th
 
 Automatically generate the `Version` property based upon the Git Tag Version. When the version tag is not on the current commit, the short commit hash is appended as a pre-release suffix (for example `1.2.0-x6b6f341`). Other tags on the commit, such as another component's prefix tag, do not count. The commit hash is available in the `GitCommitHash` and `GitCommitHashShort` properties.
 
-- Each git command times out after `StandardsGitTimeout` milliseconds (default 10000). After a timeout, the build shows a message, because the version may be wrong.
+- Each git command times out after `StandardsGitTimeout` milliseconds (default 10000). When a git command fails or times out, a CI build fails with error `GIT_VERSION_FAILED`, because the version would be wrong. A local build shows a message instead.
 - Reports build messages, not warnings, so builds that use `-warnaserror` do not fail.
 - Only tags that start with a digit or `v` are version tags. Other tags, such as `deployed-prod`, are ignored.
 
@@ -108,6 +108,8 @@ Add the `CheckFor` attribute to `PackageReference` nodes to explicitly check at 
   <PackageReference Include="Newtonsoft.Json" Version="12.0.1" CheckFor="latest" />
 ```
 
+With [Central Package Management](https://learn.microsoft.com/en-us/nuget/consume-packages/central-package-management), put `CheckFor` on the `PackageReference` in the project file. A `CheckFor` attribute on a `PackageVersion` item in `Directory.Packages.props` has no effect.
+
 The property `CheckPackageVersions` can be set to `warn` (default), `error`, or `false` to disable all package checking.
 
 The `OUTDATED` and `NO_LOCK_FILE` warnings stay warnings under `-warnaserror`, because they do not come from a code change: a newer package was published, or this package was upgraded. Without this, a commit that built yesterday could fail today. To make them errors anyway, use `CheckPackageVersions=error`, `-warnaserror:OUTDATED`, or `MSBuildWarningsAsErrors`.
@@ -128,7 +130,7 @@ Sets these defaults so packages include debug and source information on every Nu
 - `PublishRepositoryUrl` is `true`.
 - `EmbedUntrackedSources` is `true`.
 - `GenerateDocumentationFile` is `true`, except in test projects. The build makes the XML documentation file for IntelliSense, and pack includes it. This also turns on warning `CS1591` for public members without XML comments. For other projects that do not need it, set `GenerateDocumentationFile` to `false`, or add `CS1591` to `NoWarn`. A test project is one where `IsTestProject` is `true`, as Microsoft.NET.Test.Sdk and MSTest.Sdk set it. To build the file in a test project, set `GenerateDocumentationFile` to `true` in a `Directory.Build.props` file, which loads before this package.
-- `EnablePackageValidation` is `true`. Pack checks that the API of each target framework in the package is compatible with the others, and fails with a `CP` error when it is not. Set `PackageValidationBaselineVersion` to also compare with an earlier release.
+- `EnablePackageValidation` is `true`. Pack checks that the API of each target framework in the package is compatible with the others, and fails with a `CP` error when it is not. To also compare with an earlier release, see [Package validation baseline](#package-validation-baseline).
 - `CopyDebugSymbolFilesFromPackages` is `true`. The build copies the `.pdb` files of referenced packages to the output, so stack traces show their line numbers.
 - `Deterministic` is `true`.
 - `ContinuousIntegrationBuild` and `DeterministicSourcePaths` are `true` in a CI environment.
@@ -160,6 +162,37 @@ Use [Source Link](https://learn.microsoft.com/en-us/dotnet/standard/library-guid
 - For other hosts, add the matching package, for example `Microsoft.SourceLink.Gitea`, with `PrivateAssets="all"`.
 - To check a package, open it in [NuGet Package Explorer](https://github.com/NuGetPackageExplorer/NuGetPackageExplorer). Its health panel shows whether Source Link and deterministic builds are valid.
 
+## Recommended Settings
+
+These settings are not defaults, because they change code or add many warnings. Consider them for each repository.
+
+| Setting | Effect |
+|---|---|
+| `<Nullable>enable</Nullable>` | Nullable reference type warnings. |
+| `<AnalysisLevel>latest-recommended</AnalysisLevel>` | More .NET code quality (`CA`) rules as warnings. |
+| `-warnaserror` in CI builds | Warnings fail the build. `OUTDATED`, `OUTDATED_CHECK_FAILED`, and `NO_LOCK_FILE` stay warnings. |
+| [Central Package Management](https://learn.microsoft.com/en-us/nuget/consume-packages/central-package-management) | One version of each package for all projects, in `Directory.Packages.props`. |
+| `Microsoft.Sbom.Targets` package with `<GenerateSBOM>true</GenerateSBOM>` | Pack adds a software bill of materials (SBOM) to the package. |
+
+### Package validation baseline
+
+With a baseline, pack compares the new package with an earlier release from the package feed. A removed or changed public API then fails pack (`CP` errors) before a breaking release is published.
+
+Restore downloads the baseline package, and restore does not load the props of this package. So `EnablePackageValidation` and `PackageValidationBaselineVersion` must come from the project file, a `Directory.Build.props` file, or the command line. To use the previous version tag in GitHub Actions, set them as environment variables after a full-history checkout. MSBuild reads environment variables as properties, so they apply to restore and pack:
+
+```yaml
+- name: Package validation baseline
+  shell: bash
+  run: |
+    echo "EnablePackageValidation=true" >> "$GITHUB_ENV"
+    echo "PackageValidationBaselineVersion=$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' HEAD^ 2>/dev/null | sed 's/^[vV]//')" >> "$GITHUB_ENV"
+```
+
+- `HEAD^` gives the previous release also on a release commit, which has the new tag on `HEAD`.
+- Before the first release there is no tag, the value is empty, and pack does not compare.
+- Each packable project must exist in the feed at that version. Restore fails when it does not.
+- For an intentional breaking change, build once with `-p:ApiCompatGenerateSuppressionFile=true` and commit the `CompatibilitySuppressions.xml` file.
+
 ## Upgrading from 3.x to 4.x
 
 - **Analyzers:** Roslynator is pinned to 5.0.1 (was floating `4.*`). Roslynator 5 removed some obsolete rules; see the [Roslynator changelog](https://github.com/dotnet/roslynator/blob/main/CHANGELOG.md).
@@ -169,7 +202,7 @@ Use [Source Link](https://learn.microsoft.com/en-us/dotnet/standard/library-guid
 - **Versioning:**
   - Version messages are no longer warnings.
   - The commit hash is no longer appended to `Description`.
-  - Git commands time out after `StandardsGitTimeout` milliseconds.
+  - Git commands time out after `StandardsGitTimeout` milliseconds. A failed or timed-out git command fails a CI build with error `GIT_VERSION_FAILED`.
   - The commit hash suffix is dropped only when the chosen version tag is on the current commit. In 3.x, any tag on the commit dropped it, so a commit with only another component's tag got the same version as an earlier release.
   - Only tags that start with a digit or `v` are version tags. In 3.x, a nearer tag such as `deployed-prod` became the version and failed the build.
   - A shallow clone now shows a message that explains the `0.0.0` version. Use `fetch-depth: 0` in CI; see [Git Versioning](#--git-versioning).

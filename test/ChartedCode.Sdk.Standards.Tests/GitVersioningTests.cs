@@ -170,6 +170,26 @@ public sealed class GitVersioningTests
 	}
 
 	[TestMethod]
+	public void TimedOutGitCommandFailsTheBuildInCI()
+	{
+		if (OperatingSystem.IsWindows())
+		{
+			Assert.Inconclusive("The fake git is a shell script.");
+			return;
+		}
+
+		var repository = CreateRepository();
+		repository.Tag("1.0.0");
+		var slowGit = FakeGit(repository, "case \"$*\" in *describe*) sleep 5;; esac");
+		slowGit["CI"] = "true";
+
+		var result = repository.Dotnet("App", ["msbuild", "-restore", "-t:StandardsGitVersioning", "-p:StandardsGitTimeout=1000"], slowGit);
+
+		Assert.AreNotEqual(0, result.ExitCode, result.Output);
+		StringAssert.Contains(result.Output, "error GIT_VERSION_FAILED");
+	}
+
+	[TestMethod]
 	public void GitWarningLinesAreIgnored()
 	{
 		if (OperatingSystem.IsWindows())
