@@ -22,6 +22,25 @@ public sealed class BuildPropsTests
 	}
 
 	[TestMethod]
+	public void ParallelFirstBuildCreatesTheTemplateOnce()
+	{
+		var repository = TestRepository.Create();
+		repository.Dotnet(".", ["new", "sln", "--name", "All", "--format", "sln"]).AssertSuccess();
+		for (var index = 1; index <= 4; index++)
+		{
+			repository.WriteFile($"src/App{index}/App{index}.csproj", Projects.Consumer(Properties));
+			repository.WriteFile($"src/App{index}/Library.cs", Projects.DocumentedClass.Replace("Fixture", $"Fixture{index}"));
+			repository.Dotnet(".", ["sln", "All.sln", "add", $"src/App{index}/App{index}.csproj"]).AssertSuccess();
+		}
+
+		// Projects build at the same time, so they try to create the file at the same time.
+		var result = repository.Dotnet(".", ["build", "All.sln", "-m", "-warnaserror", "-v:n"]).AssertSuccess();
+
+		Assert.AreEqual(2, result.Output.Split("ChartedCode.Sdk.Standards: Created").Length, result.Output);
+		Assert.AreEqual(File.ReadAllText(PackageFixture.TemplatePath), File.ReadAllText(repository.PathOf("Directory.Build.props")));
+	}
+
+	[TestMethod]
 	public void KeepsAnExistingFileAndWarnsWhenLockFilesAreOff()
 	{
 		const string existing = "<Project><PropertyGroup><Authors>Tests</Authors></PropertyGroup></Project>";
@@ -112,7 +131,7 @@ public sealed class BuildPropsTests
 		var repository = TestRepository.Create();
 		repository.WriteFile("Directory.Build.props", "<Project><PropertyGroup><Authors>Tests</Authors></PropertyGroup></Project>");
 		repository.WriteFile("App/App.csproj", Projects.Consumer(Projects.NoGitVersioning, """<PackageReference Include="Newtonsoft.Json" Version="13.0.1" />"""));
-		repository.WriteFile("App/Library.cs", Projects.EmptyClass);
+		repository.WriteFile("App/Library.cs", Projects.DocumentedClass);
 
 		var result = repository.Dotnet("App", ["build", "-warnaserror"]).AssertSuccess();
 		StringAssert.Contains(result.Output, "warning NO_LOCK_FILE");

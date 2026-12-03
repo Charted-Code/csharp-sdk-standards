@@ -3,29 +3,42 @@ name: .NET Core Build
 on:
   workflow_dispatch:
   push:
+    branches: [master]
   pull_request:
     branches: [master]
 
 jobs:
   build:
-    name: Build
-    runs-on: ubuntu-latest
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows checks the cmd.exe command lines of the git and 'dotnet list package' calls.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     permissions:
-      packages: write
       contents: read
+    defaults:
+      run:
+        shell: bash
     steps:
+      # Git versioning needs the tags and the history back to the last tag. tree:0 skips the files of old commits.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: tree:0
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      # NuGet audit reports vulnerable packages, also transitive ones, as NU1901 (low) to NU1904 (critical). Fail on any of them.
       - name: Restore Dependencies
-        run: dotnet restore --force --no-http-cache
+        run: dotnet restore --force --no-http-cache -warnaserror:NU1901,NU1902,NU1903,NU1904
       - name: Dependency Graph
         run: dotnet list package --include-transitive || true
-      - name: Vulnerability Check
-        run: dotnet list package --vulnerable --include-transitive
       - name: Build
         run: dotnet build --configuration Release --no-restore
+      - name: Test
+        run: dotnet test --configuration Release --no-build
       - name: Package NuGet
         run: dotnet pack --configuration Release --no-restore --output .

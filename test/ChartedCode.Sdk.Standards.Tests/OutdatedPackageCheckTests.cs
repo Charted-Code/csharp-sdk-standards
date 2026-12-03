@@ -54,7 +54,7 @@ public sealed class OutdatedPackageCheckTests
 		var result = repository.Dotnet("App", ["build", "-v:n"]).AssertSuccess();
 
 		Assert.DoesNotContain("OUTDATED", result.Output);
-		Assert.DoesNotContain("dotnet list package", result.Output);
+		Assert.DoesNotContain(" list package --outdated", result.Output);
 	}
 
 	[TestMethod]
@@ -124,6 +124,18 @@ public sealed class OutdatedPackageCheckTests
 	}
 
 	[TestMethod]
+	public void FailedCheckStaysAWarningUnderWarnAsError()
+	{
+		var repository = TestRepository.Create();
+		repository.WriteFile("App/App.csproj", Projects.Consumer(Projects.NoBuildPropsCopy + Projects.NoGitVersioning + "<CheckPackageTimeout>1</CheckPackageTimeout><CheckPackageCacheHours>0</CheckPackageCacheHours>", """<PackageReference Include="Newtonsoft.Json" Version="13.0.1" />"""));
+		repository.WriteFile("App/Library.cs", Projects.DocumentedClass);
+
+		var result = repository.Dotnet("App", ["build", "-warnaserror"]).AssertSuccess();
+
+		StringAssert.Contains(result.Output, "warning OUTDATED_CHECK_FAILED");
+	}
+
+	[TestMethod]
 	public void PackageNotFoundAtTheSourcesIsNotReported()
 	{
 		// The test package exists only in a local folder source, so 'dotnet list package' cannot find a newest version.
@@ -137,5 +149,5 @@ public sealed class OutdatedPackageCheckTests
 		Assert.DoesNotContain("Using package ChartedCode.Sdk.Standards", result.Output);
 	}
 
-	private static int CountListRuns(string output) => Regex.Matches(output, "dotnet list package --outdated --no-restore").Count;
+	private static int CountListRuns(string output) => Regex.Matches(output, "list package --outdated --no-restore").Count;
 }

@@ -1,18 +1,25 @@
 <Project TreatAsLocalProperty="CIEnv">
 
 	<!-- Created by ChartedCode.Sdk.Standards. Commit this file. You can edit it. The package does not overwrite an existing Directory.Build.props. -->
+	<!-- To stop the package from creating this file, set UseStandardsBuildProps to 'false' in the project file. -->
 	<!-- Restore reads these settings before it imports package props, so they must be in this file. -->
 
-	<!-- CI detection. CIEnv only has a value when CI has a positive value. Some CI systems set CI to their own name instead of 'true'. -->
+	<!-- CI detection, as in DotNet.ReproducibleBuilds. CIEnv only has a value in a CI environment. Some CI systems set CI to their own name instead of 'true', and some do not set CI. -->
+	<!-- CI set to false, 0, n, or no turns detection off, also when a CI system variable is set. -->
 	<PropertyGroup>
 		<CIEnv>$(CI.ToLowerInvariant())</CIEnv>
-		<CIEnv Condition="'$(CIEnv)' == 'false' Or '$(CIEnv)' == '0' Or '$(CIEnv)' == 'n' Or '$(CIEnv)' == 'no'"></CIEnv>
+		<_StandardsCIOff Condition="'$(CIEnv)' == 'false' Or '$(CIEnv)' == '0' Or '$(CIEnv)' == 'n' Or '$(CIEnv)' == 'no'">true</_StandardsCIOff>
+		<CIEnv Condition="'$(_StandardsCIOff)' == 'true'"></CIEnv>
+		<!-- Azure Pipelines, GitHub Actions, AppVeyor, Travis CI, CircleCI, AWS CodeBuild, Jenkins, Google Cloud Build, TeamCity, JetBrains Space -->
+		<CIEnv Condition="'$(CIEnv)' == '' And '$(_StandardsCIOff)' != 'true' And ('$(TF_BUILD)' == 'true' Or '$(GITHUB_ACTIONS)' == 'true' Or '$(APPVEYOR)' == 'true' Or '$(TRAVIS)' == 'true' Or '$(CIRCLECI)' == 'true' Or ('$(CODEBUILD_BUILD_ID)' != '' And '$(AWS_REGION)' != '') Or ('$(BUILD_ID)' != '' And '$(BUILD_URL)' != '') Or ('$(BUILD_ID)' != '' And '$(PROJECT_ID)' != '') Or '$(TEAMCITY_VERSION)' != '' Or '$(JB_SPACE_API_URL)' != '')">true</CIEnv>
 	</PropertyGroup>
 
 	<!-- Package lock files and NuGet audit -->
 	<!-- https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files#locking-dependencies -->
 	<PropertyGroup>
 		<NuGetAudit>true</NuGetAudit>
+		<!-- Also audit transitive packages. The SDK does this by default only for .NET 10 and later target frameworks. -->
+		<NuGetAuditMode>all</NuGetAuditMode>
 		<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
 		<!-- Only enforce the package lock in CI environments. -->
 		<RestoreLockedMode Condition="'$(CIEnv)' != ''">true</RestoreLockedMode>

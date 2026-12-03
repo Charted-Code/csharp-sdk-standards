@@ -11,7 +11,11 @@ jobs:
       packages: write
       contents: read
     steps:
+      # Git versioning needs the tags and the history back to the last tag. tree:0 skips the files of old commits.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: tree:0
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
@@ -19,12 +23,11 @@ jobs:
           source-url: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
         env:
           NUGET_AUTH_TOKEN: ${{secrets.GITHUB_TOKEN}}
+      # NuGet audit reports vulnerable packages, also transitive ones, as NU1901 (low) to NU1904 (critical). Fail on any of them.
       - name: Restore Dependencies
-        run: dotnet restore --force --no-http-cache
+        run: dotnet restore --force --no-http-cache -warnaserror:NU1901,NU1902,NU1903,NU1904
       - name: Dependency Graph
         run: dotnet list package --include-transitive || true
-      - name: Vulnerability Check
-        run: dotnet list package --vulnerable --include-transitive
       - name: Package NuGet
         run: dotnet pack --configuration Release --no-restore --output .
       - uses: actions/upload-artifact@v7

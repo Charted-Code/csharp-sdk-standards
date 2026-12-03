@@ -19,6 +19,15 @@ internal static class Command
 	private static readonly string[] RemovedVariables =
 	[
 		"CI",
+		"TF_BUILD",
+		"GITHUB_ACTIONS",
+		"APPVEYOR",
+		"TRAVIS",
+		"CIRCLECI",
+		"CODEBUILD_BUILD_ID",
+		"BUILD_ID",
+		"TEAMCITY_VERSION",
+		"JB_SPACE_API_URL",
 		"MSBuildExtensionsPath",
 		"MSBuildSDKsPath",
 		"MSBUILD_EXE_PATH",

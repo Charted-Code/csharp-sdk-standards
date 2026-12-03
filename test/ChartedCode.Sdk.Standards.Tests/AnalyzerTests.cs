@@ -31,6 +31,19 @@ public sealed class AnalyzerTests
 	}
 
 	[TestMethod]
+	public void CodeStyleRulesFromEditorConfigApplyInBuild()
+	{
+		var repository = TestRepository.Create();
+		repository.WriteFile(".editorconfig", "root = true\n\n[*.cs]\ndotnet_style_require_accessibility_modifiers = always\ndotnet_diagnostic.IDE0040.severity = warning\n");
+		repository.WriteFile("App/App.csproj", Projects.Consumer(Properties));
+		repository.WriteFile("App/Library.cs", "namespace Fixture { class Library { } }\n");
+
+		var result = repository.Dotnet("App", ["build"]).AssertSuccess();
+
+		StringAssert.Contains(result.Output, "warning IDE0040");
+	}
+
+	[TestMethod]
 	[DataRow("net472", true)]
 	[DataRow("netstandard2.0", true)]
 	[DataRow("net46", false)]
