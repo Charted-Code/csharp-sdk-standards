@@ -40,9 +40,11 @@ When the project does not have a `Directory.Build.props` file, the first build c
 - Sets `RestorePackagesWithLockFile` to `true` for all projects, to enable the NuGet `packages.lock.json` file. This prevents unvetted dependency changes.
 - Sets `RestoreLockedMode` to `true` in a CI environment.
 - Sets `RestoreForceEvaluate` to `true` outside CI, unless `Offline` is `true`. Each local restore looks up the newest version for floating versions such as `1.*` and updates the lock file. It is not set in CI, because it would re-resolve and rewrite the lock file even in locked mode. NuGet caches feed responses for 30 minutes by default, so a new version on a remote feed can take that long to appear.
-- Sets `NuGetAudit` to `true`.
+- Sets `NuGetAudit` to `true` and `NuGetAuditMode` to `all`, so restore also reports vulnerable transitive packages. Without this setting, the SDK checks transitive packages only for .NET 10 and later target frameworks.
 
 The package never changes an existing `Directory.Build.props`. If the existing file does not enable lock files, the build shows warning `NO_LOCK_FILE`. Copy the settings from the template into your file to fix it.
+
+Audit warnings (`NU1901` to `NU1904`) become errors under `-warnaserror`, also when a vulnerability is published for a package that did not change. This is intentional: update the package, or suppress one advisory with a `NuGetAuditSuppress` item.
 
 Disable this feature by setting `UseStandardsBuildProps` to `false`.
 
@@ -56,14 +58,26 @@ Automatically generate the `Version` property based upon the Git Tag Version. Wh
 
 - Each git command times out after `StandardsGitTimeout` milliseconds (default 10000). After a timeout, the build shows a message, because the version may be wrong.
 - Reports build messages, not warnings, so builds that use `-warnaserror` do not fail.
+- Only tags that start with a digit or `v` are version tags. Other tags, such as `deployed-prod`, are ignored.
+
+**Shallow clones:** a shallow clone has no tags, so the version is `0.0.0` with the commit hash. `actions/checkout` makes a shallow clone by default. Fetch the full history. A treeless clone (`filter: tree:0`) gets all commits and tags without the file contents of old commits:
+
+```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 0
+    filter: tree:0
+```
 
 Disable by setting `UseStandardsGitVersioning` to `false`
 
-Additionally, support having prefixed tags trimmed by setting `StandardsGitTagPrefix` to the prefix value. Useful for monorepos with multiple tagging schemes. The prefix may not contain any hyphens (`-`) as that is the tag delimiter character. If using the prefix, note that at least one prefix tag will need to exist on the repo else builds might not work. For if no instances of that prefix tag exist, this will pull in the latest available tag and if that is another prefix tag, the build will fail.  Init prefix tags on the repo with addition of this property (example: `git tag myprefix-0.0.0-pre`).
+Additionally, support having prefixed tags trimmed by setting `StandardsGitTagPrefix` to the prefix value. Useful for monorepos with multiple tagging schemes. The prefix may not contain any hyphens (`-`) as that is the tag delimiter character. When no tag with the prefix exists, the newest version tag without a prefix is used, and tags with other prefixes are ignored. To start a version line for the prefix, add a prefix tag (example: `git tag myprefix-0.0.0-pre`).
 
 ### **- Code Standards Rules**
 
 Using [Roslynator](https://github.com/dotnet/roslynator) analyzers. The package passes the analyzers on to your project and configures them with a [global AnalyzerConfig file](https://github.com/Charted-Code/csharp-sdk-standards/blob/master/src/ChartedCode.Sdk.Standards/build/ChartedCode.Sdk.Standards.globalconfig). Builds show warnings or errors based on best practices or standards here at Charted Code.
+
+`EnforceCodeStyleInBuild` is `true` by default, so code style (`IDE`) rules that your `.editorconfig` sets to `warning` or `error` also apply in command line and CI builds. Code style rules have no build severity by default, so this adds no warnings until you configure them. Set `EnforceCodeStyleInBuild` to `false` to turn it off.
 
 The analyzers run during build. To show them in the VS Code editor with C# Dev Kit, set `dotnet.backgroundAnalysis.analyzerDiagnosticsScope` to `openFiles` or `fullSolution`.
 
@@ -102,7 +116,9 @@ The check runs once per project. In a project with several target frameworks, it
 
 The result is cached in `obj/chartedcode-outdated-packages.txt` and reused for `CheckPackageCacheHours` hours (default 24), until the package references or the check levels change. A cached result still reports its warnings. `clean` deletes the cache. Set `CheckPackageCacheHours` to `0` to check on every build. A failed check, for example when a package source is offline, is not cached.
 
-> If you are encountering timeouts on the outdated package check, increase the `CheckPackageTimeout` property value (default 30000 milliseconds).
+When `dotnet list package` fails or times out, for example because a package source is offline or needs sign-in, the build shows warning `OUTDATED_CHECK_FAILED`. It also stays a warning under `-warnaserror`.
+
+> If you are encountering timeouts on the outdated package check, increase the `CheckPackageTimeout` property value (default 30000 milliseconds). The check runs `dotnet list package` with the same .NET host that runs the build.
 
 ### **- Packaging Defaults**
 
@@ -111,7 +127,9 @@ Sets these defaults so packages include debug and source information on every Nu
 - `DebugType` is `embedded`. The PDB is inside the assembly, so a separate `.pdb` file or symbol package is not needed. GitHub Packages does not accept symbol packages (`.snupkg`).
 - `PublishRepositoryUrl` is `true`.
 - `EmbedUntrackedSources` is `true`.
-- `GenerateDocumentationFile` is `true`. The build makes the XML documentation file for IntelliSense, and pack includes it. This also turns on warning `CS1591` for public members without XML comments. For projects that do not need it, such as test projects, set `GenerateDocumentationFile` to `false`, or add `CS1591` to `NoWarn`.
+- `GenerateDocumentationFile` is `true`, except in test projects. The build makes the XML documentation file for IntelliSense, and pack includes it. This also turns on warning `CS1591` for public members without XML comments. For other projects that do not need it, set `GenerateDocumentationFile` to `false`, or add `CS1591` to `NoWarn`. A test project is one where `IsTestProject` is `true`, as Microsoft.NET.Test.Sdk and MSTest.Sdk set it. To build the file in a test project, set `GenerateDocumentationFile` to `true` in a `Directory.Build.props` file, which loads before this package.
+- `EnablePackageValidation` is `true`. Pack checks that the API of each target framework in the package is compatible with the others, and fails with a `CP` error when it is not. Set `PackageValidationBaselineVersion` to also compare with an earlier release.
+- `CopyDebugSymbolFilesFromPackages` is `true`. The build copies the `.pdb` files of referenced packages to the output, so stack traces show their line numbers.
 - `Deterministic` is `true`.
 - `ContinuousIntegrationBuild` and `DeterministicSourcePaths` are `true` in a CI environment.
 
@@ -119,7 +137,7 @@ These defaults are set before the SDK defaults, so they apply to all projects. S
 
 **Symbol packages (`.snupkg`):** an embedded PDB leaves no `.pdb` file for a symbol package. If a project sets `IncludeSymbols` to `true` with `SymbolPackageFormat` `snupkg`, pack fails with error `EMBEDDED_PDB_SNUPKG`. To publish a `.snupkg`, for example to nuget.org, set `DebugType` to `portable` in that project.
 
-**Separate `.pdb` file:** when a project sets `DebugType` to `portable` (or another type that makes a `.pdb` file) and `IncludeSymbols` is not `true`, pack puts the `.pdb` in the package next to the `.dll`. Consumers get line numbers from this `.pdb` only when they set `CopyDebugSymbolFilesFromPackages` to `true`. With the embedded default, consumers get line numbers without a setting.
+**Separate `.pdb` file:** when a project sets `DebugType` to `portable` (or another type that makes a `.pdb` file) and `IncludeSymbols` is not `true`, pack puts the `.pdb` in the package next to the `.dll`. Consumers get line numbers from this `.pdb` only when `CopyDebugSymbolFilesFromPackages` is `true`, which this package sets by default. With the embedded default, all consumers get line numbers.
 
 #### What the PDB contains
 
@@ -146,15 +164,20 @@ Use [Source Link](https://learn.microsoft.com/en-us/dotnet/standard/library-guid
 
 - **Analyzers:** Roslynator is pinned to 5.0.1 (was floating `4.*`). Roslynator 5 removed some obsolete rules; see the [Roslynator changelog](https://github.com/dotnet/roslynator/blob/main/CHANGELOG.md).
 - **Rules:** The rules moved from a ruleset to a global AnalyzerConfig file. Move rule overrides from a `CodeAnalysisRuleSet` file to `.editorconfig`.
-- **Lock files and audit:** The settings moved to `Directory.Build.props`, which the first build creates when the project has none. 3.x set them in the package, so they did not apply to the first restore of a clean checkout, and `CheckPackageVersions=false` also turned off lock files. 3.x was meant to enable lock files only for applications, but it checked `OutputType` before the project set it, so it enabled them for libraries too. 4.x enables them for all projects on purpose. If you already have a `Directory.Build.props` without lock files enabled, the build shows warning `NO_LOCK_FILE`. `RestoreForceEvaluate` now applies only outside CI, so CI keeps the locked versions.
+- **Lock files and audit:** The settings moved to `Directory.Build.props`, which the first build creates when the project has none. 3.x set them in the package, so they did not apply to the first restore of a clean checkout, and `CheckPackageVersions=false` also turned off lock files. 3.x was meant to enable lock files only for applications, but it checked `OutputType` before the project set it, so it enabled them for libraries too. 4.x enables them for all projects on purpose. If you already have a `Directory.Build.props` without lock files enabled, the build shows warning `NO_LOCK_FILE`. `RestoreForceEvaluate` now applies only outside CI, so CI keeps the locked versions. The template sets `NuGetAuditMode` to `all`; add it to your own `Directory.Build.props` to also audit transitive packages.
 - **CI detection:** `CI=false`, `0`, `n`, or `no` no longer counts as a CI environment.
 - **Versioning:**
   - Version messages are no longer warnings.
   - The commit hash is no longer appended to `Description`.
   - Git commands time out after `StandardsGitTimeout` milliseconds.
   - The commit hash suffix is dropped only when the chosen version tag is on the current commit. In 3.x, any tag on the commit dropped it, so a commit with only another component's tag got the same version as an earlier release.
+  - Only tags that start with a digit or `v` are version tags. In 3.x, a nearer tag such as `deployed-prod` became the version and failed the build.
+  - A shallow clone now shows a message that explains the `0.0.0` version. Use `fetch-depth: 0` in CI; see [Git Versioning](#--git-versioning).
 - **Packaging:** Projects build with an embedded PDB by default. Projects that publish a `.snupkg` must set `DebugType` to `portable`; see [Packaging Defaults](#--packaging-defaults). `PublishRepositoryUrl` is `true`, and `ContinuousIntegrationBuild` is `true` in CI.
-  - Projects now build an XML documentation file by default, so public members without XML comments show warning `CS1591`. With `-warnaserror`, these warnings fail the build. Add XML comments, or set `GenerateDocumentationFile` to `false` or add `CS1591` to `NoWarn` in projects that do not need documentation.
+  - Projects other than test projects now build an XML documentation file by default, so public members without XML comments show warning `CS1591`. With `-warnaserror`, these warnings fail the build. Add XML comments, or set `GenerateDocumentationFile` to `false` or add `CS1591` to `NoWarn` in projects that do not need documentation.
+  - Pack validates the API of each target framework (`EnablePackageValidation`). A package whose target frameworks have different APIs now fails pack with a `CP` error. Fix the API, or set `EnablePackageValidation` to `false`.
+  - The build copies `.pdb` files from referenced packages to the output (`CopyDebugSymbolFilesFromPackages`).
+- **Code style:** `EnforceCodeStyleInBuild` is `true`, so `IDE` rules that your `.editorconfig` sets to `warning` or `error` now also apply in command line and CI builds.
 - **Outdated packages check:**
   - The check works with the .NET 10 and later SDKs.
   - It adds the `patch` level.
@@ -164,6 +187,7 @@ Use [Source Link](https://learn.microsoft.com/en-us/dotnet/standard/library-guid
   - Packages "Not found at the sources" are no longer reported.
   - Editor design-time builds skip the check.
   - `OUTDATED` stays a warning under `-warnaserror`. Use `CheckPackageVersions=error` or `-warnaserror:OUTDATED` to keep failing the build.
+  - A failed check shows warning `OUTDATED_CHECK_FAILED`, which also stays a warning under `-warnaserror`.
 - **Transitive standards:** The package now has a `buildTransitive` folder. Keep `PrivateAssets="all"` on the reference. See the installation notes at the top of this file.
 
 ----

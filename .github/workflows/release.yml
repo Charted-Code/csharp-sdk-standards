@@ -11,7 +11,11 @@ jobs:
       packages: write
       contents: read
     steps:
+      # Git versioning needs the tags and the history back to the last tag. tree:0 skips the files of old commits.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: tree:0
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:

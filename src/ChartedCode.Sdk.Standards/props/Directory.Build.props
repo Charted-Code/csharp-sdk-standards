@@ -14,6 +14,8 @@
 	<!-- https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files#locking-dependencies -->
 	<PropertyGroup>
 		<NuGetAudit>true</NuGetAudit>
+		<!-- Also audit transitive packages. The SDK does this by default only for .NET 10 and later target frameworks. -->
+		<NuGetAuditMode>all</NuGetAuditMode>
 		<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
 		<!-- Only enforce the package lock in CI environments. -->
 		<RestoreLockedMode Condition="'$(CIEnv)' != ''">true</RestoreLockedMode>

@@ -1,0 +1,12 @@
+<Project>
+
+  <!-- .targets files load after the project file and after the props of all packages. -->
+
+  <!-- Test projects do not need the XML documentation file. NuGet can import the props of this package before the props of the test SDK, so the props file cannot always see IsTestProject. -->
+  <!-- MSBuild evaluates all properties before items, so DocFileItem, which passes the file to the compiler, uses the empty DocumentationFile. -->
+  <PropertyGroup Label="StandardsPackaging" Condition="'$(_StandardsDocumentationFileDefault)' == 'true' And '$(IsTestProject)' == 'true'">
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DocumentationFile></DocumentationFile>
+  </PropertyGroup>
+
+</Project>

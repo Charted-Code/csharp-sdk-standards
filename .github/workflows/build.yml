@@ -3,6 +3,7 @@ name: .NET Core Build
 on:
   workflow_dispatch:
   push:
+    branches: [master]
   pull_request:
     branches: [master]
 
@@ -11,10 +12,13 @@ jobs:
     name: Build
     runs-on: ubuntu-latest
     permissions:
-      packages: write
       contents: read
     steps:
+      # Git versioning needs the tags and the history back to the last tag. tree:0 skips the files of old commits.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: tree:0
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
@@ -27,5 +31,7 @@ jobs:
         run: dotnet list package --vulnerable --include-transitive
       - name: Build
         run: dotnet build --configuration Release --no-restore
+      - name: Test
+        run: dotnet test --configuration Release --no-build
       - name: Package NuGet
         run: dotnet pack --configuration Release --no-restore --output .

@@ -34,6 +34,32 @@ public sealed class GitVersioningTests
 	}
 
 	[TestMethod]
+	public void TagsThatAreNotVersionsAreIgnored()
+	{
+		var repository = CreateRepository();
+		repository.Tag("1.2.0");
+		repository.Commit("deployed");
+		repository.Tag("deployed-prod");
+
+		Assert.AreEqual($"1.2.0-x{repository.ShortHead()}", repository.GetVersion("App"));
+	}
+
+	[TestMethod]
+	public void ShallowCloneExplainsTheMissingVersion()
+	{
+		var origin = CreateRepository();
+		origin.Tag("1.2.0");
+		origin.Commit("untagged");
+		var clone = TestRepository.Create(initializeGit: false);
+		clone.Git("clone", "--quiet", "--depth", "1", new Uri(origin.Root).AbsoluteUri, ".");
+
+		var result = clone.Dotnet("App", ["build"]).AssertSuccess();
+
+		StringAssert.Contains(result.Output, "shallow clone");
+		Assert.AreEqual($"0.0.0-x{clone.ShortHead()}", clone.GetVersion("App"));
+	}
+
+	[TestMethod]
 	public void TagPrefixSelectsAndRemovesThePrefix()
 	{
 		var repository = CreateRepository("<StandardsGitTagPrefix>app-</StandardsGitTagPrefix>");
@@ -187,7 +213,7 @@ public sealed class GitVersioningTests
 		var result = repository.Dotnet("App", ["build", "-v:n"], loggingGit).AssertSuccess();
 		var withCheck = File.ReadAllLines(log).Length;
 
-		StringAssert.Contains(result.Output, "dotnet list package --outdated");
+		StringAssert.Contains(result.Output, " list package --outdated");
 		Assert.AreEqual(withoutCheck, withCheck, "The outdated check must not add git calls.");
 	}
 

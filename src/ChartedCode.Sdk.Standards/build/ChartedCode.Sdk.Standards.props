@@ -1,4 +1,4 @@
-<Project InitialTargets="StandardsGitVersioning" TreatAsLocalProperty="CIEnv;GitTopLevel;GitTopLevelNotFound;GitCommitHash;GitCommitHashShort;GitTagHere;GitTagVersion;MSBuildLastExitCode;_StandardsRootDir;_StandardsGitFailed;_StandardsReleaseCommit;OutdatedPackagesRaw;OutdatedPackages;_OutdatedPackages;_Errors;StartTicks;ElapsedTicks;Elapsed;_ExecCommand;_ListPackageNoRestore;OutdatedPackageCheckOptions">
+<Project InitialTargets="StandardsGitVersioning" TreatAsLocalProperty="CIEnv;GitTopLevel;GitTopLevelNotFound;GitCommitHash;GitCommitHashShort;GitTagHere;GitTagVersion;MSBuildLastExitCode;_StandardsRootDir;_StandardsGitFailed;_StandardsGitShallow;_StandardsReleaseCommit;OutdatedPackagesRaw;OutdatedPackages;_OutdatedPackages;_Errors;StartTicks;ElapsedTicks;Elapsed;_ExecCommand;_DotnetHost;_ListPackageNoRestore;OutdatedPackageCheckOptions">
 
   <!-- Note: There are no feature differences between .props and .targets files. However, .props files are loaded earlier in the msbuild process than .targets files. -->
   <!-- Properties that must win over SDK defaults are set here, in property groups. Properties set inside a target do not change what the SDK already evaluated. -->
@@ -13,7 +13,9 @@
   <!-- These warnings do not come from a code change: a newer package was published, or this package was upgraded. Keep them warnings under -warnaserror, so a commit that built yesterday still builds today. -->
   <!-- An explicit opt-in still makes them errors, for example -warnaserror:OUTDATED or MSBuildWarningsAsErrors. -->
   <PropertyGroup Label="StandardsWarnings">
-    <MSBuildWarningsNotAsErrors>$(MSBuildWarningsNotAsErrors);NO_LOCK_FILE;OUTDATED</MSBuildWarningsNotAsErrors>
+    <MSBuildWarningsNotAsErrors>$(MSBuildWarningsNotAsErrors);NO_LOCK_FILE;OUTDATED;OUTDATED_CHECK_FAILED</MSBuildWarningsNotAsErrors>
+    <!-- The separate build that runs 'dotnet list package' also keeps the Exec timeout (MSB5002) and failure (MSB4181) warnings, so an offline or slow package source does not fail the build. -->
+    <MSBuildWarningsNotAsErrors Condition="'$(_StandardsOutdatedPackageCommand)' == 'true'">$(MSBuildWarningsNotAsErrors);MSB4181;MSB5002</MSBuildWarningsNotAsErrors>
   </PropertyGroup>
 
 
@@ -28,7 +30,13 @@
     <EmbedUntrackedSources Condition="'$(EmbedUntrackedSources)' == ''">true</EmbedUntrackedSources>
     <!-- IntelliSense: build the XML documentation file and include it in the package. This also turns on warning CS1591 for public members without XML comments. -->
     <!-- The SDK reads this property during evaluation, so it must be set here and not in a target. -->
-    <GenerateDocumentationFile Condition="'$(GenerateDocumentationFile)' == ''">true</GenerateDocumentationFile>
+    <!-- Not for test projects. Microsoft.NET.Test.Sdk and MSTest.Sdk set IsTestProject. When their props load after this file, the .targets file turns the default off. -->
+    <_StandardsDocumentationFileDefault Condition="'$(GenerateDocumentationFile)' == '' And '$(IsTestProject)' != 'true'">true</_StandardsDocumentationFileDefault>
+    <GenerateDocumentationFile Condition="'$(_StandardsDocumentationFileDefault)' == 'true'">true</GenerateDocumentationFile>
+    <!-- Pack checks that the API of each target framework is compatible with the others. Set PackageValidationBaselineVersion to also compare with an earlier release. -->
+    <EnablePackageValidation Condition="'$(EnablePackageValidation)' == ''">true</EnablePackageValidation>
+    <!-- Copy the .pdb files of referenced packages to the output, so stack traces show their line numbers. -->
+    <CopyDebugSymbolFilesFromPackages Condition="'$(CopyDebugSymbolFilesFromPackages)' == ''">true</CopyDebugSymbolFilesFromPackages>
     <!-- Same output for the same input. In CI, also use repository-relative source paths. -->
     <Deterministic Condition="'$(Deterministic)' == ''">true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(ContinuousIntegrationBuild)' == '' And '$(CIEnv)' != ''">true</ContinuousIntegrationBuild>
@@ -130,9 +138,10 @@
   </Target>
 
   <!-- The newest version tag reachable from the current commit (GitTagVersion). With StandardsGitTagPrefix, prefer tags with that prefix. -->
+  <!-- Only tags that start with a digit or 'v' are versions. Other tags, such as 'deployed-prod', would make the version invalid. -->
   <Target Name="StandardsGitTag">
     <!-- Double quotes work in both sh and cmd.exe. cmd.exe would pass single quotes to git as part of the pattern. -->
-    <Exec Command="git describe --tags --match &quot;$(StandardsGitTagPrefix)*&quot; --abbrev=0 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(StandardsGitTagPrefix)' != ''">
+    <Exec Command="git describe --tags --match &quot;$(StandardsGitTagPrefix)[0-9]*&quot; --match &quot;$(StandardsGitTagPrefix)v[0-9]*&quot; --match &quot;$(StandardsGitTagPrefix)V[0-9]*&quot; --abbrev=0 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(StandardsGitTagPrefix)' != ''">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitTagVersion" />
       <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
     </Exec>
@@ -140,7 +149,7 @@
       <_StandardsGitFailed Condition="'$(GitCommitHash)' != '' And '$(StandardsGitTagPrefix)' != '' And '$(MSBuildLastTaskResult)' == 'false'">true</_StandardsGitFailed>
       <GitTagVersion Condition="'$(StandardsGitTagPrefix)' == '' Or '$(MSBuildLastExitCode)' != '0'"></GitTagVersion>
     </PropertyGroup>
-    <Exec Command="git describe --abbrev=0 --tags 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(GitTagVersion)' == ''">
+    <Exec Command="git describe --tags --match &quot;[0-9]*&quot; --match &quot;v[0-9]*&quot; --match &quot;V[0-9]*&quot; --abbrev=0 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(GitTagVersion)' == ''">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitTagVersion" />
       <Output TaskParameter="ExitCode" PropertyName="MSBuildLastExitCode" />
     </Exec>
@@ -148,6 +157,10 @@
       <_StandardsGitFailed Condition="'$(GitCommitHash)' != '' And '$(MSBuildLastTaskResult)' == 'false'">true</_StandardsGitFailed>
       <GitTagVersion Condition="'$(GitCommitHash)' == '' Or '$(MSBuildLastExitCode)' != '0'"></GitTagVersion>
     </PropertyGroup>
+    <!-- No version tag found. A shallow clone, such as the actions/checkout default, has no tags or history to find one. -->
+    <Exec Command="git rev-parse --is-shallow-repository 2&gt;&amp;1" EchoOff='true' StandardErrorImportance='low' StandardOutputImportance='low' ConsoleToMSBuild="true" ContinueOnError="true" IgnoreExitCode="true" Timeout="$(StandardsGitTimeout)" Condition="'$(GitCommitHash)' != '' And '$(GitTagVersion)' == ''">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_StandardsGitShallow" />
+    </Exec>
   </Target>
 
   <!-- Version, VersionPrefix, VersionSuffix, and PackageVersion from the tag and commit. -->
@@ -160,7 +173,8 @@
     <!-- Messages instead of warnings, so builds that use -warnaserror do not fail. -->
     <Message Importance="High" Text="ChartedCode.Sdk.Standards: Project not using git. Specify UseStandardsGitVersioning = 'false' to disable." Condition="'$(GitCommitHash)' == ''" />
     <Message Importance="High" Code="VERSION_IGNORED" Text="ChartedCode.Sdk.Standards: Ignoring any defined version properties since git versioning is enabled. $(Version)" Condition="'$(Version)' != '1.0.0' Or '$(VersionPrefix)' != '1.0.0' Or '$(VersionSuffix)' != ''" />
-    <Message Importance="High" Code="NO_GIT_TAGS" Text="ChartedCode.Sdk.Standards: No tags exist on the repository. Defaulting to 0.0.0" Condition="'$(GitTagVersion)' == ''" />
+    <Message Importance="High" Code="NO_GIT_TAGS" Text="ChartedCode.Sdk.Standards: No version tags exist on the repository. Defaulting to 0.0.0" Condition="'$(GitTagVersion)' == '' And '$(_StandardsGitShallow)' != 'true'" />
+    <Message Importance="High" Code="NO_GIT_TAGS" Text="ChartedCode.Sdk.Standards: No version tag found because this is a shallow clone. Defaulting to 0.0.0. Fetch the full history, for example with actions/checkout fetch-depth: 0." Condition="'$(GitTagVersion)' == '' And '$(_StandardsGitShallow)' == 'true'" />
     <Message Importance="High" Text="ChartedCode.Sdk.Standards: The version tag is not on this commit. Appending the short commit hash to the version. $(GitCommitHashShort)" Condition="'$(GitCommitHash)' != '' And '$(_StandardsReleaseCommit)' != 'true'" />
     <PropertyGroup>
       <GitTagVersion Condition="'$(GitTagVersion)' == ''">0.0.0</GitTagVersion>
@@ -277,7 +291,7 @@
     <PropertyGroup>
       <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForMinor);@(CheckForPatch)</ExcludeOutdatedPackages>
     </PropertyGroup>
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);UseStandardsGitVersioning=false">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);UseStandardsGitVersioning=false;_StandardsOutdatedPackageCommand=true">
       <Output TaskParameter="TargetOutputs" ItemName="_OutdatedPackageResults" />
     </MSBuild>
   </Target>
@@ -287,7 +301,7 @@
     <PropertyGroup>
       <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForLatest);@(CheckForPatch)</ExcludeOutdatedPackages>
     </PropertyGroup>
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);OutdatedPackageCheckOptions=--highest-minor;UseStandardsGitVersioning=false">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);OutdatedPackageCheckOptions=--highest-minor;UseStandardsGitVersioning=false;_StandardsOutdatedPackageCommand=true">
       <Output TaskParameter="TargetOutputs" ItemName="_OutdatedPackageResults" />
     </MSBuild>
   </Target>
@@ -297,7 +311,7 @@
     <PropertyGroup>
       <ExcludeOutdatedPackages>@(NoCheckFor);@(CheckForLatest);@(CheckForMinor)</ExcludeOutdatedPackages>
     </PropertyGroup>
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);OutdatedPackageCheckOptions=--highest-patch;UseStandardsGitVersioning=false">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="OutdatedPackageCommand" Properties="ExcludeOutdatedPackages=$(ExcludeOutdatedPackages);OutdatedPackageCheckOptions=--highest-patch;UseStandardsGitVersioning=false;_StandardsOutdatedPackageCommand=true">
       <Output TaskParameter="TargetOutputs" ItemName="_OutdatedPackageResults" />
     </MSBuild>
   </Target>
@@ -342,7 +356,10 @@
       <!-- Starting with the .NET 10 SDK, 'dotnet list package' restores by default. The build already restored, so skip it. -->
       <_ListPackageNoRestore Condition="'$(NETCoreSdkVersion)' != ''">$([MSBuild]::VersionGreaterThanOrEquals('$(NETCoreSdkVersion)', '10.0'))</_ListPackageNoRestore>
       <OutdatedPackageCheckOptions Condition="'$(_ListPackageNoRestore)' == 'true'">--no-restore $(OutdatedPackageCheckOptions)</OutdatedPackageCheckOptions>
-      <_ExecCommand>$(_ExecCommand) dotnet list package --outdated $(OutdatedPackageCheckOptions) 2&gt;&amp;1</_ExecCommand>
+      <!-- Use the dotnet host that runs this build, so the SDK matches the version check above. -->
+      <_DotnetHost>dotnet</_DotnetHost>
+      <_DotnetHost Condition="'$(DOTNET_HOST_PATH)' != '' And Exists('$(DOTNET_HOST_PATH)')">&quot;$(DOTNET_HOST_PATH)&quot;</_DotnetHost>
+      <_ExecCommand>$(_ExecCommand) $(_DotnetHost) list package --outdated $(OutdatedPackageCheckOptions) 2&gt;&amp;1</_ExecCommand>
     </PropertyGroup>
     <Message Text="$(_ExecCommand)" />
     <!-- English output, so the text that the parsing below matches does not change with the user's language. -->
@@ -364,13 +381,17 @@
       <_Errors Include="%(OutdatedPackagesRaw.Identity)" Condition="'@(OutdatedPackagesRaw)' != '' And '$([System.String]::Copy(&quot;%(Identity)&quot;).Trim().ToLowerInvariant().StartsWith(&quot;error:&quot;))' == 'true'" />
       <_OutdatedPackageCommandFailure Include="dotnet list package" Failed="true" Condition="'$(MSBuildLastExitCode)' != '0'" />
     </ItemGroup>
-    <Warning File="$(MSBuildThisFile)" Text="dotnet list command failed for $(MSBuildProjectFullPath)." Condition="'$(MSBuildLastExitCode)' != '0'" />
-    <Warning File="$(MSBuildThisFile)" Text="%(_Errors.Identity)" Condition="'@(_Errors)' != '' And '$(MSBuildLastExitCode)' != '0'" />
+    <Warning Code="OUTDATED_CHECK_FAILED" File="$(MSBuildProjectFullPath)" Text="ChartedCode.Sdk.Standards: The outdated package check failed. 'dotnet list package' did not complete. Set CheckPackageVersions to 'false' to disable the check." Condition="'$(MSBuildLastExitCode)' != '0'" />
+    <Warning Code="OUTDATED_CHECK_FAILED" File="$(MSBuildProjectFullPath)" Text="%(_Errors.Identity)" Condition="'@(_Errors)' != '' And '$(MSBuildLastExitCode)' != '0'" />
     <Message Text="@(OutdatedPackages)" />
   </Target>
 
 
   <!-- Rules. A consumer .editorconfig or .globalconfig overrides these settings. -->
+  <PropertyGroup Label="StandardsRules">
+    <!-- Code style (IDE) rules that .editorconfig sets to warning or error also apply in command line and CI builds, not only in the editor. -->
+    <EnforceCodeStyleInBuild Condition="'$(EnforceCodeStyleInBuild)' == ''">true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
   <ItemGroup Label="StandardsRules">
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)$(MSBuildThisFileName).globalconfig" />
   </ItemGroup>
