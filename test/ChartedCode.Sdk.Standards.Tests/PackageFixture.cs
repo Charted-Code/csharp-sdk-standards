@@ -41,6 +41,12 @@ public static class PackageFixture
 	{
 		try
 		{
+			// Git makes its object files read-only, and Windows does not delete read-only files.
+			foreach (var file in Directory.EnumerateFiles(RunDirectory, "*", SearchOption.AllDirectories))
+			{
+				File.SetAttributes(file, FileAttributes.Normal);
+			}
+
 			Directory.Delete(RunDirectory, recursive: true);
 		}
 		catch (IOException)
