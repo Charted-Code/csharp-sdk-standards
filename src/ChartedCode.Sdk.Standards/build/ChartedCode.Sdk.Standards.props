@@ -81,17 +81,44 @@
     </PropertyGroup>
   </Target>
 
+  <!-- Creates DestinationFile from SourceFile only when it does not exist. FileMode.CreateNew lets only one of several projects that build at the same time create the file; the others skip it without a warning. A Copy task could fail on Windows, where a file is locked while it is written. -->
+  <UsingTask TaskName="StandardsCreateFile" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SourceFile ParameterType="System.String" Required="true" />
+      <DestinationFile ParameterType="System.String" Required="true" />
+      <Created ParameterType="System.Boolean" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        try
+        {
+          using (var source = System.IO.File.OpenRead(SourceFile))
+          using (var destination = new System.IO.FileStream(DestinationFile, System.IO.FileMode.CreateNew, System.IO.FileAccess.Write, System.IO.FileShare.None))
+          {
+            source.CopyTo(destination);
+          }
+          Created = true;
+        }
+        catch (System.IO.IOException) when (System.IO.File.Exists(DestinationFile))
+        {
+          // Another project created the file first.
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
   <!-- When the project has no Directory.Build.props, copy the template into the git root (or the project directory when not using git). -->
   <!-- Runs once per project: in the outer build of a multi-target project, otherwise before build. -->
   <Target Name="StandardsBuildProps" BeforeTargets="BeforeBuild;DispatchToInnerBuilds" DependsOnTargets="LookupGitTopLevel" Condition="'$(UseStandardsBuildProps.ToLowerInvariant())' != 'false' And '$(DesignTimeBuild)' != 'true' And ('$(TargetFrameworks)' == '' Or '$(IsCrossTargetingBuild)' == 'true') And '$(ImportDirectoryBuildProps)' != 'false' And '$(DirectoryBuildPropsPath)' == ''">
     <PropertyGroup>
       <_StandardsRootDir>$(GitTopLevel)</_StandardsRootDir>
       <_StandardsRootDir Condition="'$(_StandardsRootDir)' == ''">$(MSBuildProjectDirectory)</_StandardsRootDir>
+      <_StandardsBuildPropsFile>$([MSBuild]::NormalizePath('$(_StandardsRootDir)', 'Directory.Build.props'))</_StandardsBuildPropsFile>
     </PropertyGroup>
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\props\Directory.Build.props" DestinationFolder="$(_StandardsRootDir)" Condition="!Exists('$(_StandardsRootDir)/Directory.Build.props')" ContinueOnError="true">
-      <Output TaskParameter="CopiedFiles" ItemName="_StandardsCopiedBuildProps" />
-    </Copy>
-    <Message Importance="High" Text="ChartedCode.Sdk.Standards: Created @(_StandardsCopiedBuildProps) to enable package lock files and NuGet audit. Commit this file. Set UseStandardsBuildProps to 'false' to disable." Condition="'@(_StandardsCopiedBuildProps)' != ''" />
+    <StandardsCreateFile SourceFile="$(MSBuildThisFileDirectory)..\props\Directory.Build.props" DestinationFile="$(_StandardsBuildPropsFile)" Condition="!Exists('$(_StandardsBuildPropsFile)')" ContinueOnError="true">
+      <Output TaskParameter="Created" PropertyName="_StandardsBuildPropsCreated" />
+    </StandardsCreateFile>
+    <Message Importance="High" Text="ChartedCode.Sdk.Standards: Created $(_StandardsBuildPropsFile) to enable package lock files and NuGet audit. Commit this file. Set UseStandardsBuildProps to 'false' to disable." Condition="'$(_StandardsBuildPropsCreated)' == 'true'" />
   </Target>
 
   <!-- When a Directory.Build.props already exists, do not change it. Warn when it does not enable lock files. -->
