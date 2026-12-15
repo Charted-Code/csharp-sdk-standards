@@ -23,7 +23,7 @@
 
   <ItemGroup>
     <!-- PrivateAssets none passes the analyzers on to projects that use this package. -->
-    <PackageReference Include="Roslynator.Analyzers" Version="5.0.1">
+    <PackageReference Include="Roslynator.Analyzers" Version="5.1.0">
       <PrivateAssets>none</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" Version="5.0.1">
